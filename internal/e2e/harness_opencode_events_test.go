@@ -98,7 +98,7 @@ func TestLiveOpenCodeHarnessEvents(t *testing.T) {
 		command += " " + shellQuote(arg)
 	}
 	run(command)
-	time.Sleep(5 * time.Second)
+	waitForHarnessReady(t, client, pane, "Ask anything", 45*time.Second)
 	run("Read the example skill and create the event proof.")
 	waitKind := func(kind string) {
 		t.Helper()

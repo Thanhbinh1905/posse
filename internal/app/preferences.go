@@ -211,7 +211,7 @@ func (s *Service) setPreferences(ctx *axi.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
-	if err := s.requireConfigCaller(ctx.Context, db); err != nil {
+	if err := s.refuseReadOnlyAgent(ctx.Context, db); err != nil {
 		return err
 	}
 	var project store.Project

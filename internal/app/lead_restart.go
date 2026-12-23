@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
-	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -24,18 +22,25 @@ func (s *Service) context(ctx *axi.Context, args []string) error {
 	if paneID == "" {
 		return nil
 	}
+	opened := os.Getenv(workerHomeEnv) == "" && leadSetupFromEnv().PaneID != ""
 	home, err := s.homePath()
 	if err != nil {
 		return nil
 	}
 	db, err := store.OpenReadOnly(home)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
+		if opened {
+			return printLeadContext(ctx, "setting_up", os.Getenv("POSSE_PROJECT"))
+		}
 		return nil
 	}
 	defer db.Close()
+	if project, found := s.reopenedLead(ctx.Context, db, paneID); found {
+		return printLeadContext(ctx, "lead", project.Name)
+	}
+	if opened {
+		return printLeadContext(ctx, "setting_up", os.Getenv("POSSE_PROJECT"))
+	}
 	if task, err := db.TaskByPane(ctx.Context, paneID); err == nil {
 		project, err := db.ProjectByID(ctx.Context, task.ProjectID)
 		if err != nil {
@@ -48,18 +53,56 @@ func (s *Service) context(ctx *axi.Context, args []string) error {
 			{Key: "state", Value: string(task.State)},
 			{Key: "next", Value: "Run `posse brief` to read your launch Brief and continue"},
 		})
+		return nil
 	}
-	if project, err := db.ProjectByLeadPane(ctx.Context, paneID); err == nil {
-		if !s.recordedLeadIsLive(ctx.Context, paneID) {
-			return nil
-		}
-		_ = ctx.PrintWithoutHelp(axi.Object{
-			{Key: "role", Value: "lead"},
-			{Key: "project", Value: project.Name},
-			{Key: "next", Value: "Run `posse up --instructions` to read the Lead protocol and continue"},
-		})
+	if project, err := db.ProjectByLeadPane(ctx.Context, paneID); err == nil && s.recordedLeadIsLive(ctx.Context, paneID) {
+		return printLeadContext(ctx, "lead", project.Name)
 	}
 	return nil
+}
+
+func printLeadContext(ctx *axi.Context, role, project string) error {
+	_ = ctx.PrintWithoutHelp(axi.Object{
+		{Key: "role", Value: role},
+		{Key: "project", Value: project},
+		{Key: "next", Value: "Run `posse up --instructions` to read the Lead protocol and continue"},
+	})
+	return nil
+}
+
+// reopenedLead finds the Project whose Lead Herdr reopened in this pane: the
+// pane keeps its label and its agent session even when Herdr gives it a new id.
+func (s *Service) reopenedLead(ctx context.Context, db *store.DB, paneID string) (store.Project, bool) {
+	if s.Herdr == nil {
+		return store.Project{}, false
+	}
+	snapshot, err := s.Herdr.Snapshot(ctx)
+	if err != nil {
+		return store.Project{}, false
+	}
+	projects, err := db.Projects(ctx)
+	if err != nil {
+		return store.Project{}, false
+	}
+	for _, pane := range snapshot.Panes {
+		if pane.PaneID != paneID {
+			continue
+		}
+		for _, project := range projects {
+			if !project.IsDown() && isLeadPane(ctx, db, project, pane) {
+				return project, true
+			}
+		}
+	}
+	return store.Project{}, false
+}
+
+func isLeadPane(ctx context.Context, db *store.DB, project store.Project, pane herdr.Pane) bool {
+	if pane.Label == leadPaneLabel(project.Name) {
+		return true
+	}
+	recorded, err := db.ProjectLeadAgent(ctx, project.ID)
+	return err == nil && recorded.Session != "" && agentSessionID(pane.Agent, string(pane.AgentSession)) == recorded.Session
 }
 
 func (s *Service) recordedLeadIsLive(ctx context.Context, paneID string) bool {
@@ -71,7 +114,7 @@ func (s *Service) recordedLeadIsLive(ctx context.Context, paneID string) bool {
 		return false
 	}
 	for _, pane := range snapshot.Panes {
-		if pane.PaneID == paneID && pane.Agent != "" && pane.AgentStatus != "exited" && pane.AgentStatus != "stopped" {
+		if pane.PaneID == paneID && hasLiveAgent(pane) {
 			return true
 		}
 	}
@@ -80,138 +123,6 @@ func (s *Service) recordedLeadIsLive(ctx context.Context, paneID string) bool {
 
 func recoverableTask(task store.Task) bool {
 	return task.State == store.StateActive && !task.Done()
-}
-
-func (s *Service) ensureRecoveryWorkspace(ctx context.Context, db *store.DB, project store.Project, snapshot herdr.Snapshot) (store.Project, error) {
-	// Reconcile follows a Lead pane that moved; a reused id is not the Lead's.
-	if _, found := leadWorkspace(snapshot, project); found {
-		return project, nil
-	}
-	var created json.RawMessage
-	created, err := s.herdrCall(ctx, "workspace.create", map[string]any{"cwd": project.Root, "label": leadWorkspaceLabel(project), "focus": false, "no_focus": true})
-	if err != nil {
-		return store.Project{}, err
-	}
-	var result struct {
-		Workspace struct {
-			WorkspaceID string `json:"workspace_id"`
-		} `json:"workspace"`
-	}
-	if err := json.Unmarshal(created, &result); err != nil {
-		return store.Project{}, err
-	}
-	if result.Workspace.WorkspaceID == "" {
-		return store.Project{}, cli.Fail("herdr_unavailable", "Herdr did not return a recovered Project workspace").WithRetry(true)
-	}
-	if err := db.SetProjectWorkspace(ctx, project.ID, result.Workspace.WorkspaceID); err != nil {
-		return store.Project{}, err
-	}
-	return db.ProjectByID(ctx, project.ID)
-}
-
-func (s *Service) restartLead(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, snapshot herdr.Snapshot) (returnErr error) {
-	if err := refuseForeignLeadForProject(snapshot, project, os.Getenv("HERDR_PANE_ID")); err != nil {
-		return err
-	}
-	lock, err := acquireLeadLock(ctx, home, project.Name)
-	if errors.Is(err, store.ErrBusy) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	var current *herdr.Pane
-	leadLabel := project.LeadLabel
-	if leadLabel == "" {
-		leadLabel = "posse:" + project.Name + ":lead"
-	}
-	for i := range snapshot.Panes {
-		pane := &snapshot.Panes[i]
-		if pane.PaneID == project.LeadPaneID && project.LeadPaneID != "" || pane.Label == leadLabel {
-			current = pane
-			break
-		}
-	}
-	if current != nil && current.Agent != "" {
-		if err := s.stopLeadAgent(ctx, current.PaneID, current.Agent); err != nil {
-			return err
-		}
-	}
-	if current == nil {
-		var created json.RawMessage
-		var err error
-		created, err = s.herdrCall(ctx, "tab.create", map[string]any{"workspace_id": project.HerdrWorkspaceID, "cwd": project.Root, "label": project.LeadLabel, "focus": false, "no_focus": true})
-		if err != nil {
-			return err
-		}
-		var result struct {
-			RootPane struct {
-				PaneID string `json:"pane_id"`
-			} `json:"root_pane"`
-		}
-		if err := json.Unmarshal(created, &result); err != nil {
-			return err
-		}
-		if result.RootPane.PaneID == "" {
-			return cli.Fail("herdr_unavailable", "Herdr did not return a pane for the restarted Lead").WithRetry(true)
-		}
-		current = &herdr.Pane{PaneID: result.RootPane.PaneID, WorkspaceID: project.HerdrWorkspaceID}
-	}
-	label := project.LeadLabel
-	if label == "" {
-		label = "posse:" + project.Name + ":lead"
-	}
-	if _, err := s.herdrCall(ctx, "pane.rename", map[string]any{"pane_id": current.PaneID, "label": label}); err != nil {
-		return err
-	}
-	if _, err := s.herdrCall(ctx, "workspace.rename", map[string]any{"workspace_id": current.WorkspaceID, "label": leadWorkspaceLabel(project)}); err != nil {
-		return err
-	}
-	kind, session, err := s.restoreLeadAgent(ctx, db, project, cfg)
-	if err != nil {
-		return err
-	}
-	if _, ok := cfg.Kinds[kind]; !ok {
-		return cli.Fail("config_invalid", "unknown Lead agent kind "+kind)
-	}
-	if _, err := s.herdrCall(ctx, "pane.report_metadata", leadDisplayMetadata(project, current.PaneID, "", kind)); err != nil {
-		return err
-	}
-	leadStart, err := s.prepareLeadLaunch(home, project, cfg, kind)
-	if err != nil {
-		return err
-	}
-	leadStart = leadStart.withResume(kind, cfg.Kinds[kind], session)
-	launch, err := db.NextLeadLaunch(ctx, project.ID)
-	if err != nil {
-		return err
-	}
-	// Herdr's agent.start has no env parameter, so launchAgent exports the
-	// environment only into the Lead's shell, not global config or other panes.
-	if err := s.launchAgent(ctx, current.PaneID, leadAgentName(project.Name, launch), kind, leadStart.Args, leadStart.Env, filepath.Join(home, "projects", project.Name, "lead-launch.sh")); err != nil {
-		return err
-	}
-	if err := s.waitLeadStarted(ctx, current.PaneID, leadStart); err != nil {
-		return err
-	}
-	if err := db.SetProjectLeadAgent(ctx, project.ID, store.LeadAgent{Kind: kind, Session: session}); err != nil {
-		return err
-	}
-	if err := db.SetProjectLead(ctx, project.ID, current.WorkspaceID, current.PaneID, label); err != nil {
-		return err
-	}
-	project, err = db.ProjectByID(ctx, project.ID)
-	if err != nil {
-		return err
-	}
-	s.relabelProjectTabs(ctx, db, project)
-	if leadStart.TypedPrompt != "" {
-		if err := s.deliverLaunchPrompt(ctx, current.PaneID, leadStart.TypedPrompt); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (s *Service) stopLeadAgent(ctx context.Context, paneID, agent string) error {

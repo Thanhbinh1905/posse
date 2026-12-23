@@ -141,7 +141,7 @@ case "$PWD/" in
     ;;
   *)
     printf 'lead %s in %s\n' "$*" "$PWD" >> "$POSSE_E2E_LEAD_LOG"
-    while IFS= read -r line; do printf '%s\n' "$line" >> "$POSSE_E2E_LEAD_LOG"; done
+    ` + obeyLeadPrompt + `    while IFS= read -r line; do printf '%s\n' "$line" >> "$POSSE_E2E_LEAD_LOG"; done
     ;;
 esac
 `

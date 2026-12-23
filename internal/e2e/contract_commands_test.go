@@ -263,7 +263,6 @@ func TestContractWorkspaceLocalMergeLeavesUnchangedMemberUntouched(t *testing.T)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("posse up workspace: %v\n%s", err, output)
 	}
-	stopLeadFinalizers(t, fixture.root, fixture.binary)
 	fixture.leadEnv = leadEnv
 	fixture.leadEnv = setEnv(fixture.leadEnv, "HERDR_PANE_ID", workspace.RootPane.PaneID)
 	fixture.leadEnv = setEnv(fixture.leadEnv, "HERDR_WORKSPACE_ID", workspace.Workspace.WorkspaceID)
@@ -342,7 +341,6 @@ func TestContractWorkspaceGreenhouseDoneRecordsMemberPR(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("posse up workspace: %v\n%s", err, output)
 	}
-	stopLeadFinalizers(t, fixture.root, fixture.binary)
 	fixture.leadEnv, fixture.repo = leadEnv, workspaceRoot
 	contractWrite(t, filepath.Join(fixture.root, "bin", "greenhouse"), "#!/bin/sh\nexit 0\n", 0700)
 	f.ok(t, workspaceRoot, leadEnv, "config", "set", "max_workers", "2")
@@ -445,7 +443,6 @@ func TestContractWorkspacePRSettlementClosesAfterAllMemberPRsMerge(t *testing.T)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("posse up workspace: %v\n%s", err, output)
 	}
-	stopLeadFinalizers(t, fixture.root, fixture.binary)
 	fixture.leadEnv = leadEnv
 	fixture.repo = workspaceRoot
 	f.ok(t, workspaceRoot, leadEnv, "config", "set", "max_workers", "2")

@@ -25,7 +25,7 @@ Direct home upgrades are supported from v0.33.0. Update homes from an older rele
 ## Delegate your first task
 
 1. Create a new Herdr workspace: press `Ctrl+B`, then `Shift+N`.
-2. In the new workspace's shell, change to your Git repository and run `posse up`. If Posse has not registered the Project, it shows what it found and asks before registering it. You should then see the Lead in this workspace. The Lead resumes its last conversation when that conversation exists for the same agent; otherwise, it starts a new one.
+2. In the new workspace's shell, change to your Git repository and run `posse up`. If Posse has not registered the Project, it shows what it found and asks before registering it. The agent opens right away and sets up the Lead itself: it tells you when it is ready, or what is wrong and what to do next. If the Project already has a Lead, the agent only shows you the status and asks whether to take over. The Lead resumes its last conversation when that conversation exists for the same agent; otherwise, it starts a new one.
 3. Tell the Lead what outcome you want, for example: "Fix the CSV export bug; open a PR, don't merge." When the Lead starts a Worker, you should see it in a tab. The Worker uses a separate Git worktree.
 
 Run `posse up` from a shell pane, not a live Worker pane. Posse refuses to start a Lead from a Worker pane. When a queued message waits past `stall_after` for a missing or idle, unfocused Worker, Posse raises a Notice. Posse does not raise that Notice while the Worker is busy or its pane is focused.

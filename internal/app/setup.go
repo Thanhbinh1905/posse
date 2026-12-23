@@ -111,6 +111,11 @@ func (s *Service) setup(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if !parsed.Bool("check") {
+		if err := s.refuseProjectObserver(ctx.Context, home); err != nil {
+			return err
+		}
+	}
 	manifestPath := filepath.Join(home, setupManifestName)
 	manifest, found, err := readSetupManifest(manifestPath)
 	if err != nil {

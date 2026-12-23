@@ -138,7 +138,7 @@ func (s *Service) commands() *axi.Command {
 	root := &axi.Command{HumanOutput: true, Usage: "$ [--full] [--json] [--format human|toon|json]", Summary: "A local-first Lead and Worker CLI for Herdr. `posse --full` prints the full Project dashboard."}
 	root.Handler = s.home
 	root.Subcommands = []*axi.Command{
-		{Name: "up", HumanOutput: true, Usage: "$ up [--<kind>] [--replace] [--name <n>] [--yes] | up --all | up --instructions", Summary: "Register a repository or workspace folder after one confirmation, and start its Lead; --all restores the Lead, Workers and Watch of every Project that is not down.", Handler: s.up},
+		{Name: "up", HumanOutput: true, Usage: "$ up [--<kind>] [--replace [--quote <User's words>]] [--name <n>] [--yes] | up --instructions [--replace --quote <User's words>]", Summary: "Open the agent in this pane, after one confirmation for a new folder; in the agent, --instructions sets up the Lead and restarts Workers that a Herdr restart stopped.", Handler: s.up},
 		{Name: "down", HumanOutput: true, Usage: "$ down [--plan | --execute --user-approved <quote>]", Summary: "Stop this Project's Lead and Watch; nothing restarts them until `posse up`. --plan previews tearing down every Task; --execute does it.", Handler: s.down},
 		{Name: "decide", Usage: "$ decide <decision> <answer> [--quote <text>]", Summary: "Answer a merge, discard or question Decision.", Handler: s.decide},
 		{Name: "start", Usage: "$ start <brief.md|-> [--name <short>] [--profile p] [--user-approved <quote>] [--queue]", Summary: "Start a Worker from a Brief with an optional display name. Use `-` to read the Brief from stdin; positional paths and `--brief <file>` are accepted. `--user-approved` scopes consent to explicit Brief preferences; `--queue` admits it durably until prerequisites and capacity permit dispatch.", Handler: s.spawn},
@@ -615,7 +615,7 @@ func (s *Service) requireLead(ctx context.Context, db *store.DB, project store.P
 	actor := s.configCaller(ctx, db)
 	if actor.role == "agent" || s.herdrContext != nil && s.herdrContext() {
 		if actor.role != "lead" || actor.projectID != project.ID {
-			return cli.Fail("lead_only", "this command must run from the Project Lead pane", "Use `posse signal` from a Worker pane")
+			return cli.Fail("lead_only", "this command must run from the Project Lead pane", "An agent that is not the Lead can only read, such as `posse status`. `posse up --instructions` shows who is the Lead", "Use `posse signal` from a Worker pane")
 		}
 	}
 	if cwdInsideSandbox(ctx, db) {
@@ -794,7 +794,7 @@ func herdrError(err error) error {
 		case "tab_not_found", "workspace_not_found":
 			return cli.Fail("pane_not_found", message)
 		case "pane_not_found", "agent_pane_not_found":
-			return cli.Fail("pane_not_found", message, "The pane may have closed during this command. Run `posse up --all`; then inspect the Task and relaunch it if it still holds a Sandbox").WithRetry(true)
+			return cli.Fail("pane_not_found", message, "The pane may have closed during this command. Inspect the Task with `posse status <task>` and relaunch it if it still holds a Sandbox").WithRetry(true)
 		}
 		return cli.Fail("herdr_failed", message)
 	}

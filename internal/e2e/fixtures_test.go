@@ -227,9 +227,6 @@ func (h *intentCLIHarness) newProject(t *testing.T, name string) *intentProjectF
 	}
 	project, err := db.CreateProject(context.Background(), name, repo, "main")
 	if err == nil {
-		err = db.SetProjectWorkspace(context.Background(), project.ID, workspace.Workspace.WorkspaceID)
-	}
-	if err == nil {
 		err = db.SetProjectLead(context.Background(), project.ID, workspace.Workspace.WorkspaceID, workspace.RootPane.PaneID, "posse:"+name+":lead")
 	}
 	closeErr := db.Close()
@@ -248,6 +245,11 @@ func (h *intentCLIHarness) newProject(t *testing.T, name string) *intentProjectF
 	env = setEnv(env, "HERDR_ENV", "1")
 	env = setEnv(env, "HERDR_PANE_ID", workspace.RootPane.PaneID)
 	env = setEnv(env, "HERDR_WORKSPACE_ID", workspace.Workspace.WorkspaceID)
+	h.session.mu.Lock()
+	lead := h.session.panes[workspace.RootPane.PaneID]
+	lead.Agent, lead.AgentStatus = "claude", "working"
+	h.session.panes[workspace.RootPane.PaneID] = lead
+	h.session.mu.Unlock()
 	return &intentProjectFixture{harness: h, root: root, repo: repo, home: home, env: env, project: project, dbPath: filepath.Join(home, "posse.db")}
 }
 
@@ -858,6 +860,29 @@ func waitForCondition(timeout time.Duration, condition func() bool) bool {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return condition()
+}
+
+func waitForHarnessReady(t *testing.T, client *herdr.Client, pane, marker string, timeout time.Duration) {
+	t.Helper()
+	var last []byte
+	if !waitForCondition(timeout, func() bool {
+		last, _ = client.Call(context.Background(), "pane.read", map[string]any{"pane_id": pane, "source": "visible"})
+		return bytes.Contains(last, []byte(marker))
+	}) {
+		t.Fatalf("harness readiness marker %q not visible after %s: %s", marker, timeout, last)
+	}
+}
+
+func waitForHarnessEvent(t *testing.T, db *store.DB, client *herdr.Client, pane, source, kind string, timeout time.Duration) {
+	t.Helper()
+	if !waitForCondition(timeout, func() bool {
+		var count int
+		return db.QueryRow(`SELECT count(*) FROM events WHERE source=? AND kind=?`, source, kind).Scan(&count) == nil && count > 0
+	}) {
+		screen, _ := client.Call(context.Background(), "pane.read", map[string]any{"pane_id": pane, "source": "visible"})
+		t.Fatalf("missing %s event: %s", kind, screen)
+	}
+	t.Logf("observed %s %s", source, kind)
 }
 
 func waitForRecoveryRequest(t *testing.T, requests <-chan string, method string) {

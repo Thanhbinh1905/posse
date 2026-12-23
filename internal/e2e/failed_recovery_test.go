@@ -41,7 +41,7 @@ func TestRestoreStartsFreshClaudeWhenRecordedSessionIsUnavailable(t *testing.T) 
 	script := `#!/bin/sh
 printf '%s\n' "$@" > "$POSSE_TEST_ROOT/claude-args"
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null 2>&1
-IFS= read -r prompt || exit 0
+` + obeyLeadPrompt + `IFS= read -r prompt || exit 0
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null 2>&1
 while :; do sleep 1; done
 `
@@ -77,7 +77,7 @@ func TestRestorePreservesLateFailedSignal(t *testing.T) {
 	h.session.promptGate = gate
 	h.session.mu.Unlock()
 	f.env = setEnv(f.env, "HERDR_PLUGIN_EVENT_JSON", fmt.Sprintf(`{"event":"pane.agent_status_changed","data":{"pane_id":%q,"agent_status":"working"}}`, f.project.LeadPaneID))
-	command := exec.Command(h.binary, "up", "--all")
+	command := exec.Command(h.binary, "up", "--instructions")
 	command.Dir, command.Env = f.repo, f.env
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output
@@ -97,7 +97,7 @@ func TestRestorePreservesLateFailedSignal(t *testing.T) {
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatalf("up --all: %v %s", err, output.String())
+			t.Fatalf("up --instructions: %v %s", err, output.String())
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("recovery did not finish")
@@ -132,7 +132,7 @@ func TestExplicitRelaunchSettlesPendingRecovery(t *testing.T) {
 	startsBefore := len(h.session.agentStartNames)
 	h.session.mu.Unlock()
 	f.env = setEnv(f.env, "HERDR_PLUGIN_EVENT_JSON", fmt.Sprintf(`{"event":"pane.agent_status_changed","data":{"pane_id":%q,"agent_status":"working"}}`, f.project.LeadPaneID))
-	if code, out := f.run(t, "", "up", "--all"); code != 0 {
+	if code, out := f.run(t, "", "up", "--instructions"); code != 0 {
 		t.Fatalf("restore: %d %s", code, out)
 	}
 	h.session.mu.Lock()
@@ -146,7 +146,7 @@ func TestExplicitRelaunchSettlesPendingRecovery(t *testing.T) {
 			t.Fatalf("late event: %d %s", code, out)
 		}
 	}
-	if code, out := f.run(t, "", "up", "--all"); code != 0 {
+	if code, out := f.run(t, "", "up", "--instructions"); code != 0 {
 		t.Fatalf("late restore: %d %s", code, out)
 	}
 	h.session.mu.Lock()
