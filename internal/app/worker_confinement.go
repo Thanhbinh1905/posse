@@ -77,8 +77,8 @@ func (s *Service) confinesHarness(mode, kind string) bool {
 // workerLaunchEnvironment returns the environment a Worker harness starts
 // with, confined when the kernel supports it. An empty value unsets its key.
 // A resumed harness session moves into the config directory the launch uses.
-func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind, session, mode string, projectID int64, gitRepositories []workerGitRepository) (map[string]string, error) {
-	confined, err := s.workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, gitRepositories)
+func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind, session, mode string, projectID int64, gitRepositories []workerGitRepository, visible ...string) (map[string]string, error) {
+	confined, err := s.workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, gitRepositories, visible...)
 	if err != nil {
 		return nil, err
 	}
@@ -103,11 +103,11 @@ func (s *Service) workerLaunchEnvironment(home, sandbox, scratch, taskHome, kind
 
 // workerConfinedEnvironment returns the environment of a confined launch, or
 // nil when the Worker runs unconfined.
-func (s *Service) workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, gitRepositories []workerGitRepository) (map[string]string, error) {
+func (s *Service) workerConfinedEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, gitRepositories []workerGitRepository, visible ...string) (map[string]string, error) {
 	if !s.confinesWorkers(mode) {
 		return nil, nil
 	}
-	return workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, gitRepositories)
+	return workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode, projectID, gitRepositories, visible...)
 }
 
 // unconfinedWorkerEnvironment undoes what an earlier confined launch exported
@@ -250,7 +250,7 @@ func inUserDir(name string) func(string, string) string {
 // workerConfinementEnvironment prepares a confined launch of a Worker harness
 // and returns the environment that runs it through `posse _confine`. It
 // returns nil when Landlock cannot enforce the policy and mode is not strict.
-func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, gitRepositories []workerGitRepository) (map[string]string, error) {
+func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode string, projectID int64, gitRepositories []workerGitRepository, visible ...string) (map[string]string, error) {
 	if _, err := confine.ABI(); err != nil {
 		if mode == "strict" {
 			return nil, cli.Fail("landlock_unavailable", err.Error())
@@ -342,7 +342,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s for Worker confinement: %w", command, err)
 	}
-	prefix, tmpFailure := privateTmpPrefix(tmpDir, append([]string{home, posse, target}, writable...), sshConfigMounts(sshDir))
+	prefix, tmpFailure := privateTmpPrefix(tmpDir, append(append(visible, home, posse, target), writable...), sshConfigMounts(sshDir))
 	if tmpFailure == "" {
 		policy.PrivateTmp = tmpDir
 	}

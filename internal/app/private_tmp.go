@@ -105,13 +105,13 @@ func sshConfigMounts(copies string) (mounts []string) {
 var tmpPathPattern = regexp.MustCompile("(?:^|[\\s\"'`(=:])(/tmp/[^\\s\"'`<>|;,()*]+)")
 
 // refuseTmpPaths refuses a Brief that names a file the private /tmp would hide.
-func (s *Service) refuseTmpPaths(home, mode, brief string) error {
+func (s *Service) refuseTmpPaths(home, root, mode, kind, brief string) error {
 	for _, match := range tmpPathPattern.FindAllStringSubmatch(brief, -1) {
 		path := strings.TrimRight(match[1], ".:/")
-		if _, err := os.Stat(path); err != nil || !s.confinesWorkers(mode) {
+		if _, err := os.Stat(path); err != nil || !s.confinesHarness(mode, kind) {
 			continue
 		}
-		if _, failure := privateTmpPrefix(home, []string{home}, nil); failure == "" {
+		if _, failure := privateTmpPrefix(home, []string{home, root}, nil); failure == "" {
 			return cli.Fail("brief_invalid", "The Brief names "+path+", but the Worker has its own /tmp and cannot read it", "Move the file out of /tmp and name the new path")
 		}
 	}

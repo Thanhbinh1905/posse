@@ -223,7 +223,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.refuseTmpPaths(home, cfg.Sandbox.Confine, brief.Title+"\n"+brief.DoneWhen+"\n"+brief.Body); err != nil {
+	if err := s.refuseTmpPaths(home, project.Root, cfg.Sandbox.Confine, resolution.Resolved.Kind, brief.Title+"\n"+brief.DoneWhen+"\n"+brief.Body); err != nil {
 		return err
 	}
 	for _, member := range members {
@@ -551,7 +551,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	if project.IsDirectory() {
 		gitRoot = ""
 	}
-	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, "", cfg.Sandbox.Confine, project.ID, workerGitRepositories(worktreePath, gitRoot, project.HasMembers(), members))
+	workerEnv, err := s.workerLaunchEnvironment(home, worktreePath, scratchPath, taskHome, kind, "", cfg.Sandbox.Confine, project.ID, workerGitRepositories(worktreePath, gitRoot, project.HasMembers(), members), project.Root)
 	err = requirePrivateTmp(ctx.Context, db, project.ID, cfg.Sandbox.Confine, workerEnv, err)
 	if err != nil {
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
@@ -2269,7 +2269,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	} else if !project.IsDirectory() {
 		gitRepositories = []workerGitRepository{{sandbox: task.WorktreePath, root: taskRepositoryRoot(project, task)}}
 	}
-	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, session, cfg.Sandbox.Confine, project.ID, gitRepositories)
+	workerEnv, err := s.workerLaunchEnvironment(home, task.WorktreePath, scratchPath, filepath.Dir(relaunchPath), kind, session, cfg.Sandbox.Confine, project.ID, gitRepositories, project.Root)
 	err = requirePrivateTmp(ctx, db, project.ID, cfg.Sandbox.Confine, workerEnv, err)
 	if err != nil {
 		return failure(err)
