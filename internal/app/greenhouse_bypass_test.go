@@ -155,13 +155,20 @@ func TestGreenhouseBypassIsNotOfferedWhileNothingElseVouches(t *testing.T) {
 	}
 }
 
-func TestGreenhouseBypassListsAReopenedFinding(t *testing.T) {
+func TestGreenhouseBypassListsTheFindingsStillOpen(t *testing.T) {
 	f := newPRMergeFixture(t, "greenhouse", stateDone)
-	f.setGreenhouse(t, strings.Replace(parkedGreenhouseRun, `"pipeline":{`, `"pipeline":{"resolutions":[{"finding":"f1"},{"finding":"f1","reopened":"review-2"}],`, 1))
+	findings := []string{`{"id":"reopened","priority":"P1","file":"a.go","start":3,"explanation":"reopened."}`}
+	resolutions := []string{`{"finding":"reopened"}`, `{"finding":"reopened","reopened":"review-2"}`}
+	for _, kind := range []string{"rejected", "not-answered", "", "fixed", "dispute-upheld", "deferred", "clean-review", "dismissed"} {
+		findings = append(findings, `{"id":"`+kind+`","priority":"P1","file":"a.go","start":3,"explanation":"`+kind+`."}`)
+		resolutions = append(resolutions, `{"finding":"`+kind+`","kind":"`+kind+`"}`)
+	}
+	f.setGreenhouse(t, `{"run":{"status":"needs-decision","candidate":"HEAD","findings":[`+strings.Join(findings, ",")+`],"pipeline":{"resolutions":[`+strings.Join(resolutions, ",")+`]}}}`)
 	f.observe(t, checkSnapshot{State: "SUCCESS"})
 	decision := namedDecision(t, f.posse(t, 1, "merge", "t1", "--execute"))
-	if output := f.posse(t, 0, "decide", decision, "decline", "--quote", "fix it"); !strings.Contains(output, "Open blocking findings (1): P1 a.go:3 drops the error") {
-		t.Fatalf("Decision hides the reopened finding: %s", output)
+	want := "Open blocking findings (3): P1 a.go:3 reopened. | P1 a.go:3 rejected. | P1 a.go:3 not-answered."
+	if output := f.posse(t, 0, "decide", decision, "decline", "--quote", "fix it"); !strings.Contains(output, want) || strings.Contains(output, "fixed.") {
+		t.Fatalf("Decision does not list the open findings: %s", output)
 	}
 }
 

@@ -88,6 +88,7 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 				Resolutions []struct {
 					Finding  string `json:"finding"`
 					Reopened string `json:"reopened"`
+					Kind     string `json:"kind"`
 				} `json:"resolutions"`
 			} `json:"pipeline"`
 		} `json:"run"`
@@ -190,7 +191,8 @@ func readGreenhouseRun(ctx context.Context, home, worktree, head string) (greenh
 	}
 	resolved := map[string]bool{}
 	for _, resolution := range pipeline.Resolutions {
-		resolved[resolution.Finding] = resolution.Reopened == ""
+		closes := slices.Contains([]string{"", "fixed", "dispute-upheld", "deferred", "clean-review", "dismissed"}, resolution.Kind)
+		resolved[resolution.Finding] = closes && resolution.Reopened == ""
 	}
 	var open []string
 	for _, finding := range run.Findings {
