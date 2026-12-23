@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -55,12 +54,11 @@ func ensureGreenhouseDaemon(ctx context.Context, db *store.DB, home string, task
 	if err != nil {
 		fix = "Install it with `" + greenhouseInstallCommand + "`, then run `greenhouse axi inspect` outside a Task"
 	} else {
-		const limit = 20 * time.Second
 		var output string
-		output, err = runExternalCommand(ctx, limit, "/", []string{"PATH=" + effectiveUserShellPath(home, os.Getenv("PATH"))}, true, binary, "axi", "inspect")
+		output, err = runExternalCommand(ctx, externalCommandTimeoutValue(), "/", []string{"PATH=" + effectiveUserShellPath(home, os.Getenv("PATH"))}, true, binary, "axi", "inspect")
 		var answer struct{ Error string }
 		if errors.Is(err, context.DeadlineExceeded) {
-			err = fmt.Errorf("no answer within %s", limit)
+			err = fmt.Errorf("no answer within %s", externalCommandTimeoutValue())
 			fix = "Update it with `" + greenhouseInstallCommand + "`, then run `greenhouse axi inspect` outside a Task to see the cause"
 		} else if err != nil && json.Unmarshal([]byte(output), &answer) == nil && answer.Error != "" {
 			err = errors.New(answer.Error)

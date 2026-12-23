@@ -327,18 +327,23 @@ func (s *Service) refuseFailDuringGreenhouseResume(ctx context.Context, db *stor
 	return nil
 }
 
-func (s *Service) raiseGreenhouseBlocked(ctx context.Context, db *store.DB, task store.Task, members []mergeMember, heads string, unreadable refusals) (bool, error) {
+func (s *Service) raiseGreenhouseBlocked(ctx context.Context, db *store.DB, task store.Task, members []mergeMember, heads string) (bool, error) {
 	blocked := false
 	for _, m := range members {
 		if !m.changed || m.merged() || m.task.MergeMode != "greenhouse" {
 			continue
 		}
 		run, err := s.readGreenhouseRun(ctx, m.task.WorktreePath, m.head)
-		if err == nil && run.ready {
-			continue
+		unread, now := m.task.WorktreePath+m.head, currentTime()
+		since, _ := s.refused.LoadOrStore(unread, now)
+		if err == nil {
+			s.refused.Delete(unread)
+			if run.ready {
+				continue
+			}
 		}
 		blocked = true
-		if run.active || err != nil && unreadable.recent(m.task.WorktreePath+m.head) {
+		if run.active || err != nil && now-since.(int64) < refusalWait.Milliseconds() {
 			continue
 		}
 		id := taskIDString(task.Seq)
