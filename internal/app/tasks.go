@@ -557,6 +557,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		_ = s.failSpawn(ctx.Context, db, project, taskID, task.Title, err.Error())
 		return err
 	}
+	ensureGreenhouseDaemon(ctx.Context, db, home, task)
 	err = s.runActionStep(ctx.Context, db, intent, "agent.start", func() error {
 		return s.launchAgent(ctx.Context, opened.PaneID, workerName, kind, argsForAgent, workerEnv, filepath.Join(taskHome, "agent-launch.sh"))
 	})
@@ -2288,6 +2289,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if err != nil {
 		return failure(err)
 	}
+	ensureGreenhouseDaemon(ctx, db, home, task)
 	if err := track("agent.start", func() error {
 		return s.launchAgent(ctx, pane.PaneID, workerName, kind, startArgs, workerEnv, filepath.Join(filepath.Dir(relaunchPath), "agent-launch.sh"))
 	}); err != nil {
