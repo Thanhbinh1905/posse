@@ -7,9 +7,9 @@ description: "Explains how code works or why it is shaped that way, from code, d
 
 Lead skill. If `posse status --context` says you are a Worker, follow your Brief instead.
 
-1. **Size the question.** Narrow (one function, one file, one decision): answer it yourself. Broad (a subsystem, several repositories, outside sources): propose 2-4 read-only angles in one message and run them through the `posse-research` skill after the User's yes.
-   Done when the question is answered directly or the User approved the angles.
-2. **Gather evidence.** Read the code, docs, ADRs, `git log`/`git blame` and the PR or issue behind each relevant commit. Use read-only research children for parallel reading. Label every claim seen (with `path:line`, commit or link), inferred, or guess.
+1. **Size the question.** Narrow (one function, one file, one decision): answer it yourself. Broad (a subsystem, several repositories, outside sources, or a choice that a few reads do not settle): run it through the `posse-research` skill at once and answer from the Reports.
+   Done when the question is answered directly or its Research Tasks run.
+2. **Gather evidence.** Read the code, docs, ADRs, `git log`/`git blame` and the PR or issue behind each relevant commit. Label every claim seen (with `path:line`, commit or link), inferred, or guess.
    Done when each claim in the answer has a label and the strongest available source.
 3. **Answer** in this shape, dropping sections that do not apply:
    - **Overview**: the answer in two or three sentences.

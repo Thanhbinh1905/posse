@@ -9,8 +9,8 @@ Lead skill. If `posse status --context` says you are a Worker, follow your Brief
 
 Candidates work independently; they never debate, because a debate drifts toward the most confident voice or a compromise. For a smaller decision, use the two options in the `posse-spec` skill instead.
 
-1. **Ask first.** Tell the User the decision, why it is a one-way door, and how many Workers the arena starts.
-   Done when the User says yes.
+1. **Announce.** Tell the User the decision, why it is a one-way door, and how many Workers the arena starts. Go on without waiting for a yes.
+   Done when the User has been told.
 2. **Frame.** The lock card is the shared contract. Write a rubric of 3-6 gradeable criteria and keep it out of the Brief; candidates see the task, not the rubric.
    Done when the rubric and one Research Brief exist.
 3. **Fan out.** Start 2-3 read-only Research Tasks from that same Brief, each on a Profile from a different model family. Each returns one design and the alternatives it rejected, with reasons.
