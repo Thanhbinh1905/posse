@@ -15,8 +15,8 @@ This skill has a Lead part and a Worker part. Run `posse status --context` to fi
    Done when every part of the question has one owner.
 3. **Start Workers** at once, without asking, when 4 or fewer directions cover the question. When it needs more, do not squeeze it into 4: propose the number and the split, and start them all after the User approves. For each direction write a Research Brief that says "Follow the `posse-research` skill", the question, the sources it owns and the Report length limit. Run `posse start --name <two-to-four-words>`; see `posse start --help`.
    Done when every direction has a Task and the User knows what each Worker looks at.
-4. **Check** each Report before you pass it on: the evidence it cites must support its key claims. When a key claim has none, tell the User that the claim is unproven, or ask one focused question about it. `posse send` cannot reach a Worker that has reported, so close its Task and put the question in a new Research Task whose Brief cites the Report.
-   Done when every key claim is supported, marked unproven or covered by a follow-up Task.
+4. **Check** each Report before you pass it on: the evidence it cites must support its key claims. When a key claim has none, tell the User that the claim is unproven, or ask one focused question about it. `posse send` reaches that Worker until you close its Task; it updates its Report and signals done again.
+   Done when every key claim is supported, marked unproven or covered by a follow-up question.
 5. **Synthesize** the Reports into one combined chat answer: the answer first, then agreements, conflicts between sources, and what nobody found. Keep each label and citation.
    Done when the User can decide from the summary without opening a Report.
 

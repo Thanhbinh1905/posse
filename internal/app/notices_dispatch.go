@@ -73,7 +73,7 @@ func (s *Service) deliverQueuedMessagesWithConfig(ctx context.Context, db *store
 		if err != nil {
 			return err
 		}
-		if reportedTask(task) || task.Declared == "fail" {
+		if task.Declared == "fail" {
 			continue
 		}
 		pane, found, err := s.findTaskPane(ctx, snapshot, task)
@@ -119,7 +119,7 @@ func (s *Service) workerClosed(ctx context.Context, snapshot herdr.Snapshot, tas
 	return err == nil && group == 0, err
 }
 
-// reopenDoneWorkers brings back the closed Worker of a done Change that has a
+// reopenDoneWorkers brings back the closed Worker of a done Task that has a
 // queued message, which the next pass delivers. A message gets a bounded number
 // of attempts and then one Notice.
 func (s *Service) reopenDoneWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config) error {
@@ -132,7 +132,7 @@ func (s *Service) reopenDoneWorkers(ctx context.Context, db *store.DB, home stri
 		if err != nil {
 			return err
 		}
-		if !completedChangeTask(task) || task.Merged() {
+		if !task.Done() || task.Merged() || task.ReportDigest != "" {
 			continue
 		}
 		snapshot, err := s.snapshot(ctx)
