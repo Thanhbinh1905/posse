@@ -85,13 +85,6 @@ func (db *DB) MemberWatchErrors(ctx context.Context, projectID int64) ([]MemberW
 	return slices.Collect(maps.Values(w.members)), nil
 }
 
-func (db *DB) ProjectWatchState(ctx context.Context, projectID int64) (ProjectWatchState, error) {
-	w := db.watch(projectID)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.state, nil
-}
-
 func (db *DB) ProjectRepoWatchState(ctx context.Context, projectID int64, repo string) (RepoWatchState, error) {
 	w := db.watch(projectID)
 	w.mu.Lock()

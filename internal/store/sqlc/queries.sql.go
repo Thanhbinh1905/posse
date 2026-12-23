@@ -237,20 +237,6 @@ func (q *Queries) LiveTasks(ctx context.Context, projectID int64) ([]LiveTasksRo
 	return items, nil
 }
 
-const markMessageDelivered = `-- name: MarkMessageDelivered :exec
-UPDATE messages SET status = 'delivered', delivered_at = ? WHERE id = ? AND status = 'queued'
-`
-
-type MarkMessageDeliveredParams struct {
-	DeliveredAt sql.NullInt64
-	ID          int64
-}
-
-func (q *Queries) MarkMessageDelivered(ctx context.Context, arg MarkMessageDeliveredParams) error {
-	_, err := q.db.ExecContext(ctx, markMessageDelivered, arg.DeliveredAt, arg.ID)
-	return err
-}
-
 const markProjectDown = `-- name: MarkProjectDown :exec
 UPDATE projects SET down_at = ? WHERE id = ?
 `
@@ -309,40 +295,6 @@ func (q *Queries) MergedTaskCandidates(ctx context.Context, projectID int64) ([]
 	return items, nil
 }
 
-const moveProject = `-- name: MoveProject :exec
-UPDATE projects SET root = ?, status = 'active', last_activity_at = ? WHERE id = ?
-`
-
-type MoveProjectParams struct {
-	Root           string
-	LastActivityAt int64
-	ID             int64
-}
-
-func (q *Queries) MoveProject(ctx context.Context, arg MoveProjectParams) error {
-	_, err := q.db.ExecContext(ctx, moveProject, arg.Root, arg.LastActivityAt, arg.ID)
-	return err
-}
-
-const moveQueuedTaskToFront = `-- name: MoveQueuedTaskToFront :execrows
-UPDATE tasks SET queue_priority=(SELECT COALESCE(MIN(queued.queue_priority), 0)-1 FROM tasks AS queued WHERE queued.project_id=? AND queued.state='queued')
-WHERE tasks.project_id=? AND tasks.id=? AND tasks.state='queued'
-`
-
-type MoveQueuedTaskToFrontParams struct {
-	ProjectID   int64
-	ProjectID_2 int64
-	ID          int64
-}
-
-func (q *Queries) MoveQueuedTaskToFront(ctx context.Context, arg MoveQueuedTaskToFrontParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, moveQueuedTaskToFront, arg.ProjectID, arg.ProjectID_2, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const notices = `-- name: Notices :many
 SELECT id, project_id, COALESCE(task_id, 0) AS task_id, kind, summary, data_json,
     created_at, COALESCE(delivered_at, 0) AS delivered_at, COALESCE(acked_at, 0) AS acked_at
@@ -392,34 +344,6 @@ func (q *Queries) Notices(ctx context.Context, projectID int64) ([]NoticesRow, e
 		return nil, err
 	}
 	return items, nil
-}
-
-const oldestQueuedMessage = `-- name: OldestQueuedMessage :one
-SELECT id, task_id, body, created_at, COALESCE(delivered_at, 0) AS delivered_at, status
-FROM messages WHERE task_id = ? AND status = 'queued' ORDER BY created_at, id LIMIT 1
-`
-
-type OldestQueuedMessageRow struct {
-	ID          int64
-	TaskID      int64
-	Body        string
-	CreatedAt   int64
-	DeliveredAt int64
-	Status      string
-}
-
-func (q *Queries) OldestQueuedMessage(ctx context.Context, taskID int64) (OldestQueuedMessageRow, error) {
-	row := q.db.QueryRowContext(ctx, oldestQueuedMessage, taskID)
-	var i OldestQueuedMessageRow
-	err := row.Scan(
-		&i.ID,
-		&i.TaskID,
-		&i.Body,
-		&i.CreatedAt,
-		&i.DeliveredAt,
-		&i.Status,
-	)
-	return i, err
 }
 
 const openNoticeCount = `-- name: OpenNoticeCount :one
@@ -596,20 +520,6 @@ func (q *Queries) OpenTasks(ctx context.Context, projectID int64) ([]Task, error
 	return items, nil
 }
 
-const queueMessage = `-- name: QueueMessage :execresult
-INSERT INTO messages(task_id, body, created_at, status) VALUES (?, ?, ?, 'queued')
-`
-
-type QueueMessageParams struct {
-	TaskID    int64
-	Body      string
-	CreatedAt int64
-}
-
-func (q *Queries) QueueMessage(ctx context.Context, arg QueueMessageParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, queueMessage, arg.TaskID, arg.Body, arg.CreatedAt)
-}
-
 const queuedMessageTaskIDs = `-- name: QueuedMessageTaskIDs :many
 SELECT t.id FROM tasks t JOIN messages m ON m.task_id=t.id
 WHERE t.project_id=? AND m.status='queued' AND t.state='active'
@@ -664,21 +574,6 @@ func (q *Queries) QueuedTaskIDs(ctx context.Context, projectID int64) ([]int64, 
 		return nil, err
 	}
 	return items, nil
-}
-
-const resetProgress = `-- name: ResetProgress :exec
-UPDATE tasks SET last_worktree_hash = '', last_progress_at = 0, updated_at = ?
-WHERE id = ? AND state = 'active'
-`
-
-type ResetProgressParams struct {
-	UpdatedAt int64
-	ID        int64
-}
-
-func (q *Queries) ResetProgress(ctx context.Context, arg ResetProgressParams) error {
-	_, err := q.db.ExecContext(ctx, resetProgress, arg.UpdatedAt, arg.ID)
-	return err
 }
 
 const sandboxPaths = `-- name: SandboxPaths :many
@@ -1047,22 +942,6 @@ func (q *Queries) TaskByWorktree(ctx context.Context, worktreePath string) (Task
 	return i, err
 }
 
-const taskExistsBySeq = `-- name: TaskExistsBySeq :one
-SELECT EXISTS(SELECT 1 FROM tasks INDEXED BY tasks_project_seq_idx WHERE project_id=? AND seq=?)
-`
-
-type TaskExistsBySeqParams struct {
-	ProjectID int64
-	Seq       int64
-}
-
-func (q *Queries) TaskExistsBySeq(ctx context.Context, arg TaskExistsBySeqParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, taskExistsBySeq, arg.ProjectID, arg.Seq)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const taskSignals = `-- name: TaskSignals :many
 SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), '') AS TEXT) AS note,
        CAST(json_remove(data_json, '$.note') AS TEXT) AS data_json, received_at AS at FROM events
@@ -1111,34 +990,6 @@ func (q *Queries) TaskSignals(ctx context.Context, arg TaskSignalsParams) ([]Tas
 	return items, nil
 }
 
-const taskStateBySeq = `-- name: TaskStateBySeq :one
-SELECT id, project_id, seq, state FROM tasks INDEXED BY tasks_project_seq_idx WHERE project_id=? AND seq=?
-`
-
-type TaskStateBySeqParams struct {
-	ProjectID int64
-	Seq       int64
-}
-
-type TaskStateBySeqRow struct {
-	ID        int64
-	ProjectID int64
-	Seq       int64
-	State     string
-}
-
-func (q *Queries) TaskStateBySeq(ctx context.Context, arg TaskStateBySeqParams) (TaskStateBySeqRow, error) {
-	row := q.db.QueryRowContext(ctx, taskStateBySeq, arg.ProjectID, arg.Seq)
-	var i TaskStateBySeqRow
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.Seq,
-		&i.State,
-	)
-	return i, err
-}
-
 const tasks = `-- name: Tasks :many
 SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks INDEXED BY tasks_project_state_idx
 WHERE tasks.project_id = ? AND (?2 OR (tasks.state <> 'closed' AND NOT (EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state='merged') AND NOT EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state NOT IN ('merged','unchanged'))) AND NOT (tasks.type <> 'change' AND COALESCE((
@@ -1155,79 +1006,6 @@ type TasksParams struct {
 
 func (q *Queries) Tasks(ctx context.Context, arg TasksParams) ([]Task, error) {
 	rows, err := q.db.QueryContext(ctx, tasks, arg.ProjectID, arg.IncludeFinished)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Task{}
-	for rows.Next() {
-		var i Task
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.Seq,
-			&i.Type,
-			&i.ReviewsTaskID,
-			&i.Title,
-			&i.State,
-			&i.CloseReason,
-			&i.Profile,
-			&i.Harness,
-			&i.Model,
-			&i.SkillsJson,
-			&i.DispatchRule,
-			&i.AutonomyMerge,
-			&i.PlanJson,
-			&i.PlanRevision,
-			&i.QueuePriority,
-			&i.Branch,
-			&i.WorktreePath,
-			&i.HerdrWorkspaceID,
-			&i.PaneID,
-			&i.PaneLabel,
-			&i.ShortName,
-			&i.AgentName,
-			&i.AgentSession,
-			&i.AgentSessionKind,
-			&i.AgentServerStartedAt,
-			&i.AgentStatus,
-			&i.AgentStatusSince,
-			&i.AgentAbsentSince,
-			&i.Launches,
-			&i.PrTitle,
-			&i.LastWorktreeHash,
-			&i.LastProgressAt,
-			&i.ReportKind,
-			&i.ReportDigest,
-			&i.ReportManifestJson,
-			&i.ContainmentMarker,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const tasksInState = `-- name: TasksInState :many
-SELECT id, project_id, seq, type, reviews_task_id, title, state, close_reason, profile, harness, model, skills_json, dispatch_rule, autonomy_land, plan_json, plan_revision, queue_priority, branch, worktree_path, herdr_workspace_id, pane_id, pane_label, short_name, agent_name, agent_session, agent_session_kind, agent_server_started_at, agent_status, agent_status_since, agent_absent_since, launches, pr_title, last_worktree_hash, last_progress_at, report_kind, report_digest, report_manifest_json, containment_marker, created_at, updated_at FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id = ? AND state = ? ORDER BY seq
-`
-
-type TasksInStateParams struct {
-	ProjectID int64
-	State     string
-}
-
-func (q *Queries) TasksInState(ctx context.Context, arg TasksInStateParams) ([]Task, error) {
-	rows, err := q.db.QueryContext(ctx, tasksInState, arg.ProjectID, arg.State)
 	if err != nil {
 		return nil, err
 	}
