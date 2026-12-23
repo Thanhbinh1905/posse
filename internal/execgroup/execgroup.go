@@ -11,8 +11,14 @@ import (
 
 const WaitDelay = 2 * time.Second
 
+// Limit ends a program that hangs. The longest whole action measured, a
+// Teardown of many programs, took 272 seconds.
+const Limit = 10 * time.Minute
+
 func Command(name string, args ...string) *exec.Cmd {
-	return CommandContext(context.Background(), name, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), Limit)
+	context.AfterFunc(ctx, cancel)
+	return CommandContext(ctx, name, args...)
 }
 
 func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
@@ -15,6 +16,8 @@ type watchPassState struct {
 	lastFailures    map[string]string
 	nextIdlePass    time.Time
 	promptedThrough int64
+	startResumed    bool
+	running         sync.Mutex
 }
 
 // watchProjectPass runs one Watch pass for project: it reconciles the Project,

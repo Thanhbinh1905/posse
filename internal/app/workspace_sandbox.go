@@ -274,7 +274,7 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 		return path, err
 	}
 	for _, command := range setup {
-		if output, err := commandOutput(ctx, path, command); err != nil {
+		if output, err := commandOutputArgs(ctx, path, "/bin/sh", "-c", command); err != nil {
 			return path, cli.Fail("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), "Fix the setup command, then retry the Task")
 		}
 	}

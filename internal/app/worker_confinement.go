@@ -17,6 +17,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/confine"
+	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/prepare"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -488,7 +489,7 @@ func copySessionTree(source, target string) error {
 func ensureGoModuleCache() (string, error) {
 	modCache := os.Getenv("GOMODCACHE")
 	if modCache == "" {
-		output, err := exec.Command("go", "env", "GOMODCACHE").Output()
+		output, err := execgroup.Command("go", "env", "GOMODCACHE").Output()
 		if err != nil {
 			return "", fmt.Errorf("resolve shared Go module cache: %w", err)
 		}
@@ -537,7 +538,7 @@ func ensureWorkerLockFiles(home string, gitRepositories []workerGitRepository) e
 		store.MigrationLockPath(database),
 	}
 	for _, repository := range gitRepositories {
-		command := exec.Command("git", "-C", repository.root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		command := execgroup.Command("git", "-C", repository.root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 		command.Env = workerGitCommandEnvironment()
 		output, err := command.Output()
 		if err != nil {
@@ -748,7 +749,7 @@ func workerGitMetadataDirectories(repositories []workerGitRepository) ([]string,
 		return nil
 	}
 	gitOutput := func(root string, args ...string) (string, error) {
-		command := exec.Command("git", append([]string{"-C", root, "rev-parse", "--path-format=absolute"}, args...)...)
+		command := execgroup.Command("git", append([]string{"-C", root, "rev-parse", "--path-format=absolute"}, args...)...)
 		command.Env = workerGitCommandEnvironment()
 		out, err := command.Output()
 		if err != nil {

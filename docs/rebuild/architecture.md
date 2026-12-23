@@ -245,7 +245,7 @@ An action that fails three times ends `failed` and raises one `posse_error` Noti
 - Tests run `posse _daemon --foreground` in-process and never create a systemd unit (t1457 counted 158 test units on the User's manager).
 - Without a `systemd --user` manager (macOS, containers), `posse up` starts the daemon with `setsid` and no restart.
 
-**One ticker.** One goroutine runs one pass every 2 s, in this order, and a pass never overlaps the next:
+**One ticker.** The daemon starts one pass every 2 s. A pass serves the Projects one after another and waits at most 30 s for each. A Project that needs longer, such as for a Teardown, continues beside the others, and its next pass starts only after it ends. A program that a pass starts is killed after 10 minutes, unless it has a shorter limit of its own. A detached launch is not killed; the pass stops waiting for it. For each Project, a pass does this, in this order:
 
 1. Read `events` rows after the last applied id: attribute exits (section 4), mark inbox rows seen, note turn ends.
 2. Deliver queued `messages` to Workers whose last turn boundary is a turn end, through `herdr agent prompt` (Codex Workers: `codex queue`). Set `delivered_at`. A `turn_start` within 60 s sets `taken_at`. Otherwise the daemon delivers once more, then raises `task_stuck`.

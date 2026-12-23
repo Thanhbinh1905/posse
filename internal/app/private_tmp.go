@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/confine"
+	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -32,7 +32,7 @@ func privateTmpPrefix(directory string, visible, mounts []string) (prefix, failu
 		bwrap = "bwrap"
 	}
 	command := append([]string{bwrap, "--dev-bind", "/", "/", "--bind", directory, "/tmp"}, mounts...)
-	if output, err := exec.Command(bwrap, append(command[1:], "--", "true")...).CombinedOutput(); err != nil {
+	if output, err := execgroup.Command(bwrap, append(command[1:], "--", "true")...).CombinedOutput(); err != nil {
 		return "exec ", fmt.Sprintf(failed, strings.TrimSpace(fmt.Sprint(err, " ", string(output))), "Install the bubblewrap package and allow bwrap to create user namespaces")
 	}
 	prefix = fmt.Sprintf(privateTmpScript, shellQuote(directory))
@@ -88,7 +88,7 @@ var sshConfigPattern = regexp.MustCompile(`Reading configuration data (\S+)`)
 // sshConfigMounts mounts User-owned copies over root's ssh configuration, which
 // the namespace shows as owned by nobody and ssh then refuses.
 func sshConfigMounts(copies string) (mounts []string) {
-	output, _ := exec.Command("ssh", "-vG", "localhost").CombinedOutput()
+	output, _ := execgroup.Command("ssh", "-vG", "localhost").CombinedOutput()
 	for _, match := range sshConfigPattern.FindAllStringSubmatch(string(output), -1) {
 		path, err := filepath.EvalSymlinks(match[1])
 		if err != nil || unix.Access(path, unix.W_OK) == nil {

@@ -91,6 +91,9 @@ func timeoutForExternalCommand(name string, args []string) time.Duration {
 			}
 		}
 	}
+	if daemonProcess {
+		return execgroup.Limit
+	}
 	return 0
 }
 

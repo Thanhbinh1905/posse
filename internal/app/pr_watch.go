@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -273,7 +271,8 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 		return observations, failures
 	}
 	query := fmt.Sprintf("query {\n  repo1: repository(owner: %s, name: %s) { %s }\n}", strconv.Quote(ref.Owner), strconv.Quote(ref.Repo), strings.Join(fields, "\n    "))
-	output, stderr, commandErr := graphQLCommandOutput(ctx, group[0].project.Root, ref.Host, query)
+	// gh can exit nonzero for one GraphQL error and still print the other aliases.
+	output, commandErr := commandStdoutArgs(ctx, group[0].project.Root, "gh", "api", "graphql", "--hostname", ref.Host, "-f", "query="+query)
 	var response struct {
 		Data struct {
 			Repository map[string]*ghPullRequest `json:"repo1"`
@@ -286,12 +285,12 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 	if err := json.Unmarshal([]byte(output), &response); err != nil || response.Data.Repository == nil && len(response.Errors) == 0 {
 		failure := "invalid GraphQL response"
 		if commandErr != nil {
-			failure = strings.TrimSpace(stderr+" "+commandErr.Error()) + "; " + forgeLoginFix(forge)
+			failure = commandErr.Error() + "; " + forgeLoginFix(forge)
 		}
 		return observations, append(failures, failure)
 	}
 	if commandErr != nil && len(response.Errors) == 0 {
-		failures = append(failures, strings.TrimSpace(stderr+" "+commandErr.Error())+"; "+forgeLoginFix(forge))
+		failures = append(failures, commandErr.Error()+"; "+forgeLoginFix(forge))
 	}
 	for _, failure := range response.Errors {
 		index := -1
@@ -343,24 +342,6 @@ func (s *Service) observePullRequests(ctx context.Context, db *store.DB, project
 		observations[index] = &observation
 	}
 	return observations, failures
-}
-
-// gh may exit nonzero for a single GraphQL error while still printing usable
-// data for the other aliases. Keep stderr separate so it cannot corrupt JSON.
-func graphQLCommandOutput(ctx context.Context, root, host, query string) (string, string, error) {
-	timeout := externalCommandTimeoutValue()
-	commandCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	command := execgroup.CommandContext(commandCtx, externalCommandPath("gh"), "api", "graphql", "--hostname", host, "-f", "query="+query)
-	command.Dir = root
-	command.Env = externalCommandEnvironment("gh")
-	var stdout, stderr bytes.Buffer
-	command.Stdout, command.Stderr = &stdout, &stderr
-	err := command.Run()
-	if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
-		err = fmt.Errorf("gh timed out after %s: %w", timeout, context.DeadlineExceeded)
-	}
-	return stdout.String(), stderr.String(), err
 }
 
 func makePRObservation(task store.Task, pull *ghPullRequest, now time.Time) (store.PRObservation, error) {

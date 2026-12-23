@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/harness"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -48,7 +49,9 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 	failures := []error{raiseHungCommandNotices(ctx, db, project, duration(cfg.Defaults.StallAfter), now)}
 	for _, row := range rows {
 		// An unreadable worktree leaves the last change time in place.
-		_ = s.refreshWorktreeChange(ctx, db, project, &row, now)
+		if err := s.refreshWorktreeChange(ctx, db, project, &row, now); errors.Is(err, context.DeadlineExceeded) {
+			_ = s.recordWatchMaintenanceFailure(ctx, db, project, fmt.Errorf("reading the worktree of %s did not end within %s: %w", taskIDString(row.Seq), execgroup.Limit, err))
+		}
 		facts := task.Facts{
 			Active: true, Reported: row.Declared != "", Done: row.Done(), Decision: row.Decision, Pending: row.Pending, Exited: row.Exited, UsageLimit: row.LimitID != 0,
 			Turn: row.Turn, TurnAt: time.UnixMilli(row.TurnAt), Background: row.Turn == "turn_end" && harness.Background(row.TurnData),
@@ -182,6 +185,8 @@ func (s *Service) refreshWorktreeChange(ctx context.Context, db *store.DB, proje
 		}
 		directory = len(members) == 0
 	}
+	ctx, cancel := context.WithTimeout(ctx, execgroup.Limit)
+	defer cancel()
 	state, err := s.Progress.WorktreeFingerprint(ctx, row.WorktreePath, directory)
 	if err != nil {
 		return err

@@ -11,7 +11,6 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -47,10 +46,10 @@ func (s *Service) deliverQueuedMessagesAfterPRPoll(ctx context.Context, db *stor
 		return err
 	}
 	snapshot, err := s.snapshot(ctx)
-	if err != nil {
-		return fmt.Errorf("worker instruction delivery snapshot: %w", err)
+	if err == nil {
+		err = s.deliverQueuedMessages(ctx, db, project, snapshot)
 	}
-	if err := s.deliverQueuedMessages(ctx, db, project, snapshot); err != nil {
+	if err != nil && !isHerdrUnavailable(err) {
 		return fmt.Errorf("worker instruction delivery after PR polling: %w", err)
 	}
 	return nil
@@ -361,14 +360,4 @@ func (s *Service) regenerateProjects(ctx context.Context, db *store.DB) error {
 		fmt.Fprintf(&out, "- Last activity: %s\n\n", time.UnixMilli(project.LastActivityAt).Local().Format(time.RFC3339))
 	}
 	return writeFile(filepath.Join(home, "projects.md"), []byte(out.String()))
-}
-
-func commandOutput(ctx context.Context, cwd string, command string) (string, error) {
-	process := execgroup.CommandContext(ctx, "/bin/sh", "-c", command)
-	process.Dir = cwd
-	output, err := process.CombinedOutput()
-	if ctx.Err() != nil {
-		return string(output), ctx.Err()
-	}
-	return string(output), err
 }
