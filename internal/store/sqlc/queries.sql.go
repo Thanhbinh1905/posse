@@ -1156,6 +1156,7 @@ WHERE id = ?4
     AND lead_pane_id IS ?5
     AND herdr_workspace_id IS ?6
     AND lead_label IS ?7
+    AND lead_absent_since IS ?8
     AND (
         lead_pane_id IS NOT ?1 OR
         herdr_workspace_id IS NOT ?2 OR
@@ -1164,13 +1165,14 @@ WHERE id = ?4
 `
 
 type UpdateProjectObservationParams struct {
-	PaneID              string
-	WorkspaceID         string
-	LeadAbsentSince     int64
-	ProjectID           int64
-	ExpectedLeadPaneID  string
-	ExpectedWorkspaceID string
-	ExpectedLeadLabel   string
+	PaneID                  string
+	WorkspaceID             string
+	LeadAbsentSince         int64
+	ProjectID               int64
+	ExpectedLeadPaneID      string
+	ExpectedWorkspaceID     string
+	ExpectedLeadLabel       string
+	ExpectedLeadAbsentSince int64
 }
 
 func (q *Queries) UpdateProjectObservation(ctx context.Context, arg UpdateProjectObservationParams) error {
@@ -1182,6 +1184,7 @@ func (q *Queries) UpdateProjectObservation(ctx context.Context, arg UpdateProjec
 		arg.ExpectedLeadPaneID,
 		arg.ExpectedWorkspaceID,
 		arg.ExpectedLeadLabel,
+		arg.ExpectedLeadAbsentSince,
 	)
 	return err
 }
@@ -1215,41 +1218,44 @@ func (q *Queries) UpdateTaskLaunch(ctx context.Context, arg UpdateTaskLaunchPara
 }
 
 const updateTaskObservation = `-- name: UpdateTaskObservation :exec
-UPDATE tasks SET pane_id = ?, herdr_workspace_id = ?, agent_session = ?, agent_session_kind = ?, agent_absent_since = ?, agent_server_started_at = ?,
-    agent_status = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status ELSE ? END,
-    agent_status_since = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status_since ELSE ? END,
-    updated_at = ? WHERE tasks.id = ? AND (
-        tasks.pane_id IS NOT ? OR herdr_workspace_id IS NOT ? OR agent_session IS NOT ? OR agent_session_kind IS NOT ? OR
-        agent_absent_since IS NOT ? OR agent_server_started_at IS NOT ? OR
-        agent_status IS NOT ? OR agent_status_since IS NOT ?
-    )
+UPDATE tasks SET pane_id = ?1, herdr_workspace_id = ?2,
+    agent_session = ?3, agent_session_kind = ?4,
+    agent_absent_since = ?5, agent_server_started_at = ?6,
+    agent_status = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status ELSE ?7 END,
+    agent_status_since = CASE WHEN EXISTS(SELECT 1 FROM events WHERE task_id=tasks.id) THEN tasks.agent_status_since ELSE ?8 END,
+    updated_at = ?9
+WHERE tasks.id = ?10
+    AND tasks.pane_id IS ?11
+    AND herdr_workspace_id IS ?12
+    AND agent_session IS ?13
+    AND agent_session_kind IS ?14
+    AND agent_absent_since IS ?15
+    AND agent_server_started_at IS ?16
 `
 
 type UpdateTaskObservationParams struct {
-	PaneID                 string
-	HerdrWorkspaceID       string
-	AgentSession           string
-	AgentSessionKind       string
-	AgentAbsentSince       int64
-	AgentServerStartedAt   string
-	AgentStatus            string
-	AgentStatusSince       int64
-	UpdatedAt              int64
-	ID                     int64
-	PaneID_2               string
-	HerdrWorkspaceID_2     string
-	AgentSession_2         string
-	AgentSessionKind_2     string
-	AgentAbsentSince_2     int64
-	AgentServerStartedAt_2 string
-	AgentStatus_2          string
-	AgentStatusSince_2     int64
+	PaneID                       string
+	WorkspaceID                  string
+	AgentSession                 string
+	AgentSessionKind             string
+	AgentAbsentSince             int64
+	AgentServerStartedAt         string
+	AgentStatus                  string
+	AgentStatusSince             int64
+	UpdatedAt                    int64
+	ID                           int64
+	ExpectedPaneID               string
+	ExpectedWorkspaceID          string
+	ExpectedAgentSession         string
+	ExpectedAgentSessionKind     string
+	ExpectedAgentAbsentSince     int64
+	ExpectedAgentServerStartedAt string
 }
 
 func (q *Queries) UpdateTaskObservation(ctx context.Context, arg UpdateTaskObservationParams) error {
 	_, err := q.db.ExecContext(ctx, updateTaskObservation,
 		arg.PaneID,
-		arg.HerdrWorkspaceID,
+		arg.WorkspaceID,
 		arg.AgentSession,
 		arg.AgentSessionKind,
 		arg.AgentAbsentSince,
@@ -1258,14 +1264,12 @@ func (q *Queries) UpdateTaskObservation(ctx context.Context, arg UpdateTaskObser
 		arg.AgentStatusSince,
 		arg.UpdatedAt,
 		arg.ID,
-		arg.PaneID_2,
-		arg.HerdrWorkspaceID_2,
-		arg.AgentSession_2,
-		arg.AgentSessionKind_2,
-		arg.AgentAbsentSince_2,
-		arg.AgentServerStartedAt_2,
-		arg.AgentStatus_2,
-		arg.AgentStatusSince_2,
+		arg.ExpectedPaneID,
+		arg.ExpectedWorkspaceID,
+		arg.ExpectedAgentSession,
+		arg.ExpectedAgentSessionKind,
+		arg.ExpectedAgentAbsentSince,
+		arg.ExpectedAgentServerStartedAt,
 	)
 	return err
 }
