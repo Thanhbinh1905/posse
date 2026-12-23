@@ -261,6 +261,13 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 	if err != nil {
 		return herdrError(err)
 	}
+	inheritedPaneID := callerPaneID
+	callerPaneID = s.callerPane(ctx.Context)
+	for _, pane := range snapshot.Panes {
+		if pane.PaneID == callerPaneID {
+			callerWorkspaceID = pane.WorkspaceID
+		}
+	}
 	if err := refuseWorkerPaneCaller(snapshot, callerPaneID); err != nil {
 		return err
 	}
@@ -276,13 +283,13 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 	if _, refused := errors.AsType[*axi.Error](dbErr); refused {
 		return dbErr
 	}
-	if parsed.Replace && parsed.Quote == "" && !typedInShell(snapshot) {
+	if parsed.Replace && parsed.Quote == "" && !s.typedInShell(ctx.Context, snapshot) {
 		return cli.Fail("user_only", "an agent cannot approve `posse up --replace` for the User", takeoverHelp, "A User who sees this in a shell runs `posse up --replace --quote \"<their words>\"`")
 	}
-	if leadSetupFromEnv().PaneID == callerPaneID {
+	if leadSetupFromEnv().PaneID == inheritedPaneID {
 		return cli.Fail("lead_exists", "`posse up` already opened the agent in this pane")
 	}
-	setup := leadSetup{PaneID: callerPaneID, StartedAt: time.Now().UnixMilli()}
+	setup := leadSetup{PaneID: inheritedPaneID, StartedAt: time.Now().UnixMilli()}
 	var detected detectedProject
 	if registered {
 		if parsed.Name != "" && project.Name != projectName(parsed.Name) {

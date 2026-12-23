@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -174,7 +173,7 @@ func (s *Service) downTarget(ctx context.Context, db *store.DB) (store.Project, 
 		return store.Project{}, caller{}, cli.Fail("project_not_found", "this folder is not registered as a Project", "Run `posse down` in a registered Project folder; `posse` lists them")
 	}
 	if actor.paneID == "" {
-		actor.paneID = os.Getenv("HERDR_PANE_ID")
+		actor.paneID = s.callerPane(ctx)
 	}
 	return project, actor, nil
 }

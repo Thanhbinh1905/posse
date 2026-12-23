@@ -37,6 +37,11 @@ func (s *Service) RunEvent(input io.Reader, args []string) int {
 		if json.Unmarshal(raw, &event) == nil && event.Data.PaneID != "" {
 			pane = event.Data.PaneID
 		}
+	} else {
+		// A slow Herdr must not use up the time to record the event.
+		probe, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		pane = s.callerPane(probe)
+		cancel()
 	}
 	home, err := s.homePath()
 	if err != nil {

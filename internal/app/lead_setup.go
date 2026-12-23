@@ -113,7 +113,7 @@ func takeoverApproval(ctx context.Context, db *store.DB, project store.Project, 
 	if setup.Replaces != replaced {
 		return store.Takeover{}, takeoverRefused()
 	}
-	used, err := db.TypedTakeoverUsed(ctx, project.ID, setup.PaneID, setup.StartedAt)
+	used, err := db.TypedTakeoverUsed(ctx, project.ID, replaced, setup.StartedAt)
 	if err != nil {
 		return store.Takeover{}, err
 	}
@@ -168,7 +168,7 @@ type leadOutcome struct {
 }
 
 func (s *Service) bindLead(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, setup leadSetup, parsed upArgs) (leadOutcome, error) {
-	paneID := os.Getenv("HERDR_PANE_ID")
+	paneID := s.callerPane(ctx.Context)
 	lock, err := acquireLeadLock(ctx.Context, home, project.Name)
 	if errors.Is(err, store.ErrBusy) {
 		if snapshot, err := s.snapshot(ctx.Context); err == nil && !parsed.Replace {
@@ -264,10 +264,15 @@ func (s *Service) leadCandidate(ctx context.Context, db *store.DB, project store
 		if pane.PaneID == "" {
 			return pane, snapshot, cli.Fail("herdr_unavailable", "Herdr does not show this pane", "Run `posse up` from an active Herdr shell pane")
 		}
-		if err := refuseForeignLeadWorkspace(snapshot, project, paneID, pane.WorkspaceID); err != nil {
+		reopened := isLeadPane(ctx, db, project, pane) || pane.PaneID == project.LeadPaneID && pane.Label == ""
+		workspaceID := pane.WorkspaceID
+		if reopened {
+			// The User may move a running Lead next to another Project's Lead.
+			workspaceID = ""
+		}
+		if err := refuseForeignLeadWorkspace(snapshot, project, paneID, workspaceID); err != nil {
 			return pane, snapshot, err
 		}
-		reopened := isLeadPane(ctx, db, project, pane) || pane.PaneID == project.LeadPaneID && pane.Label == ""
 		if _, running := liveLead(snapshot, project, paneID); setup.PaneID == "" && !reopened && !running {
 			return pane, snapshot, cli.Fail("lead_only", "`posse up` did not open this agent, so it cannot become the Lead", openLead)
 		}
