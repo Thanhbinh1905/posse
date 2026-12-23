@@ -222,16 +222,10 @@ func mergeInTemporaryWorktree(ctx context.Context, root, base, head string) (str
 	return gitOutput(ctx, dir, "rev-parse", "HEAD")
 }
 
-// queueRefresh asks the Worker once per target head to update a member that
-// is behind its target or conflicts.
+// queueRefresh asks the Worker to update a member that is behind its target
+// or conflicts.
 func (s *Service) queueRefresh(ctx context.Context, db *store.DB, task store.Task, m mergeMember) error {
 	target := taskTargetBranch(m.project, m.task)
-	targetHead, _ := gitOutput(ctx, m.project.Root, "rev-parse", "refs/heads/"+target)
-	if m.task.MergeMode != "local" {
-		if output, err := gitOutput(ctx, m.project.Root, "ls-remote", "origin", "refs/heads/"+target); err == nil {
-			targetHead, _, _ = strings.Cut(output, "\t")
-		}
-	}
 	next := "then `posse signal done`"
 	switch m.task.MergeMode {
 	case "pr":
@@ -239,7 +233,7 @@ func (s *Service) queueRefresh(ctx context.Context, db *store.DB, task store.Tas
 	case "greenhouse":
 		next = "run the Greenhouse pipeline, then `posse signal done`"
 	}
-	body := fmt.Sprintf("%sYour branch is behind `%s` (`%s`) or conflicts. Update it, %s.", m.label(), target, shortSHA(targetHead), next)
+	body := fmt.Sprintf("%sYour branch is behind `%s` or conflicts. Update it, %s.", m.label(), target, next)
 	return db.QueueMessageOnce(ctx, task.ID, body)
 }
 
