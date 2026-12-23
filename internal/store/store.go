@@ -1066,11 +1066,11 @@ type Takeover struct {
 	Approval     string
 }
 
-// TypedTakeoverUsed reports whether the agent that `posse up` opened in this
-// pane at openedAt already took over on the command the User typed.
-func (db *DB) TypedTakeoverUsed(ctx context.Context, projectID int64, paneID string, openedAt int64) (bool, error) {
+// TypedTakeoverUsed reports whether the command the User typed at openedAt
+// already replaced the Lead in replacedPane.
+func (db *DB) TypedTakeoverUsed(ctx context.Context, projectID int64, replacedPane string, openedAt int64) (bool, error) {
 	var used bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE kind='lead_takeover' AND project_id=? AND pane_id=? AND received_at>=? AND data_json->>'$.approval'=?)`, projectID, paneID, openedAt, ApprovalTypedCommand).Scan(&used)
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE kind='lead_takeover' AND project_id=? AND data_json->>'$.replaced_pane'=? AND received_at>=? AND data_json->>'$.approval'=?)`, projectID, replacedPane, openedAt, ApprovalTypedCommand).Scan(&used)
 	return used, err
 }
 

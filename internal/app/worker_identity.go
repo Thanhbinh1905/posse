@@ -51,6 +51,7 @@ func (s *Service) workerCaller(ctx context.Context, home string) bool {
 	for _, process := range ancestors {
 		panes = append(panes, process.env["HERDR_PANE_ID"])
 	}
+	panes, _ = s.callerPanes(ctx, panes)
 	for _, paneID := range panes {
 		if paneID != "" {
 			if _, err := db.TaskByPane(ctx, paneID); err == nil {
