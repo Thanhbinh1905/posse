@@ -962,7 +962,7 @@ func (s *Service) waitAgent(ctx context.Context, paneID string, anyStatus bool) 
 		case <-deadline.C:
 			if lastStatus == "blocked" {
 				if screen := s.visibleScreen(ctx, paneID); strings.Contains(screen, "Stop and wait for limit to reset") {
-					limit := strings.Join(claudeLimitLine.FindAllString(screen, 1), "")
+					limit := claudeLimitLine.FindString(screen)
 					return cli.Fail("agent_blocked", "the started agent in pane "+paneID+" is waiting at Claude's usage limit menu ("+limit+"); after the reset or a Claude account switch, run `posse relaunch <task>`", "Wait for the reset or switch the Claude account, then retry").WithRetry(true)
 				}
 				return cli.Fail("agent_blocked", "the started agent in pane "+paneID+" is waiting at a dialog, such as a folder trust prompt", "Answer the dialog in pane "+paneID+", then retry").WithRetry(true)
