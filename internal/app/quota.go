@@ -17,14 +17,13 @@ import (
 // A Claude limit that names no model covers every model on the account.
 var claudeAccountLimit = regexp.MustCompile(`(?i)hit your (?:(?:session|5-hour|weekly|usage) )?limit`)
 
-func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, row store.PostureRow) error {
+func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, row store.PostureRow, refused refusals) error {
 	key := fmt.Sprint(row.LimitID)
 	if exists, err := db.NoticeOnceExists(ctx, row.ID, "task_quota", key); err != nil || exists {
 		return err
 	}
-	if _, err := db.ActionByTask(ctx, row.ID); err == nil {
-		return nil
-	} else if !store.IsNotFound(err) {
+	pending, err := db.ActionByTask(ctx, row.ID)
+	if err != nil && !store.IsNotFound(err) || err == nil && refused.recent(key) {
 		return err
 	}
 	task, err := db.TaskByID(ctx, project.ID, row.ID)
@@ -50,6 +49,8 @@ func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project st
 		// Claude Code continues at the reset by itself only while this process lives,
 		// and not from its limit menu, which it opens for a reset over a day away.
 		reached += fmt.Sprintf("; fallback Profile %s uses the same Claude account, so it was not started and the Worker keeps its pane. Claude Code continues there by itself shortly after the reset; if the pane shows Claude's limit menu instead, choose \"Wait here, then continue automatically\". After you switch the Claude account, or if it has not continued, run `posse relaunch %s`", fallback, taskIDString(task.Seq))
+	case pending.ID != 0:
+		reached += fmt.Sprintf("; fallback Profile %s could not start, because %s is still running. After it ends, run `posse relaunch %s --profile %s`", fallback, pending.Command, taskIDString(task.Seq), fallback)
 	default:
 		home, err := s.homePath()
 		if err != nil {
@@ -57,7 +58,7 @@ func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project st
 		}
 		relaunched, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, fallback, true, row.LimitID, 0)
 		switch {
-		case cli.Is(err, "intent_active", "store_busy"), errors.Is(err, store.ErrStateRace):
+		case (cli.Is(err, "intent_active", "store_busy") || errors.Is(err, store.ErrStateRace)) && refused.recent(key):
 			return nil
 		case err != nil:
 			data["relaunch_error"] = err.Error()
@@ -67,6 +68,9 @@ func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project st
 			data["worker"] = relaunched.Worker
 			reached += fmt.Sprintf("; relaunched with fallback Profile %s in the same Sandbox", fallback)
 		}
+	}
+	if pending.ID != 0 && (fallback == "" || sameAccount) {
+		reached += "; " + pending.Command + " is still running"
 	}
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

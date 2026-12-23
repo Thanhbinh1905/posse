@@ -42,6 +42,7 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 	}
 	snapshot, snapshotErr := s.snapshot(ctx)
 	now := time.Now()
+	refused := s.refusalPass("quota", project.ID)
 	var failures []error
 	for _, row := range rows {
 		// An unreadable worktree leaves the last change time in place.
@@ -52,7 +53,7 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 			Last: row.Last, LastAt: time.UnixMilli(row.LastAt), WorktreeChangedAt: time.UnixMilli(row.LastProgressAt),
 			StallAfter: duration(cfg.Defaults.StallAfter), IdleAfter: duration(cfg.Defaults.IdleAfter),
 		}
-		if err := s.raiseTaskPostureNotice(ctx, db, project, cfg, row, task.Postures(facts, now), snapshot, snapshotErr, now); err != nil {
+		if err := s.raiseTaskPostureNotice(ctx, db, project, cfg, row, task.Postures(facts, now), snapshot, snapshotErr, now, refused); err != nil {
 			failures = append(failures, fmt.Errorf("raise Notice for %s: %w", taskIDString(row.Seq), err))
 		}
 		if snapshotErr == nil {
@@ -79,7 +80,7 @@ func (s *Service) approvalPromptResolved(ctx context.Context, row store.PostureR
 	return found && pane.AgentStatus == "working"
 }
 
-func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, row store.PostureRow, postures []string, snapshot herdr.Snapshot, snapshotErr error, now time.Time) error {
+func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, row store.PostureRow, postures []string, snapshot herdr.Snapshot, snapshotErr error, now time.Time, refused refusals) error {
 	notice := store.Notice{ProjectID: project.ID, TaskID: row.ID, CreatedAt: now.UnixMilli(), DataJSON: "{}"}
 	var key string
 	switch {
@@ -92,7 +93,7 @@ func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, proj
 		if retries && row.Turn == "turn_start" && now.Sub(time.UnixMilli(row.LastAt)) <= duration(cfg.Defaults.StallAfter) {
 			return nil
 		}
-		return s.raiseQuotaNotice(ctx, db, project, cfg, row)
+		return s.raiseQuotaNotice(ctx, db, project, cfg, row, refused)
 	case slices.Contains(postures, task.WaitingForUser):
 		if row.ApprovalID == 0 || now.Sub(time.UnixMilli(row.LastAt)) < approvalWaitAfter || s.approvalPromptResolved(ctx, row, snapshot, snapshotErr) {
 			return nil

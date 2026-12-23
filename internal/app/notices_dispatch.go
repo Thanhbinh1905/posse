@@ -108,8 +108,24 @@ func (s *Service) deliverQueuedMessagesWithConfig(ctx context.Context, db *store
 	return nil
 }
 
-// reopenWait outlasts the daemon giving up on an abandoned command and is shorter than the default stall_after.
-const reopenAttempts, reopenWait = 3, 10 * time.Minute
+// refusalWait outlasts the daemon giving up on an abandoned command and is shorter than the default stall_after.
+const reopenAttempts, refusalWait = 3, 10 * time.Minute
+
+// refusals times the refusals of one kind of step. Each pass keeps only those
+// it sees again, so any other outcome restarts their clock.
+type refusals struct{ prior, seen map[string]int64 }
+
+func (s *Service) refusalPass(kind string, projectID int64) refusals {
+	seen := map[string]int64{}
+	previous, _ := s.refused.Swap(fmt.Sprint(kind, projectID), seen)
+	prior, _ := previous.(map[string]int64)
+	return refusals{prior, seen}
+}
+
+func (r refusals) recent(refusal string) bool {
+	r.seen[refusal] = cmp.Or(r.prior[refusal], currentTime())
+	return currentTime()-r.seen[refusal] < refusalWait.Milliseconds()
+}
 
 // workerClosed reports a Task whose pane is gone or holds only its shell. Herdr
 // can still name the agent of a pane after its process exits.
@@ -126,10 +142,7 @@ func (s *Service) workerClosed(ctx context.Context, snapshot herdr.Snapshot, tas
 // queued message, which the next pass delivers. A message gets a bounded number
 // of attempts and then one Notice.
 func (s *Service) reopenDoneWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config) error {
-	// Each pass keeps only the refusals it sees again, so any other outcome restarts their clock.
-	refused := map[string]int64{}
-	previous, _ := s.reopenRefused.Swap(project.ID, refused)
-	prior, _ := previous.(map[string]int64)
+	refused := s.refusalPass("reopen", project.ID)
 	taskIDs, err := db.QueuedMessageTaskIDs(ctx, project.ID)
 	if err != nil || project.IsDown() {
 		return err
@@ -176,10 +189,8 @@ func (s *Service) reopenDoneWorkers(ctx context.Context, db *store.DB, home stri
 			if cause == nil || ctx.Err() != nil {
 				continue
 			}
-			// A refusal that clears by itself is quiet until passes have seen it unchanged for reopenWait.
-			refusal := key + cause.Error()
-			refused[refusal] = cmp.Or(prior[refusal], currentTime())
-			recent := currentTime()-refused[refusal] < reopenWait.Milliseconds()
+			// A refusal that clears by itself is quiet until passes have seen it unchanged for refusalWait.
+			recent := refused.recent(key + cause.Error())
 			if recent && (errors.Is(cause, store.ErrStateRace) || cli.Is(cause, "intent_active", "store_busy", "state_changed")) {
 				continue
 			}
