@@ -282,7 +282,16 @@ func (s *Service) deliverClaimedMessage(ctx context.Context, db *store.DB, task 
 }
 
 func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task store.Task, message store.Message, paneID string, cfg config.Config, token string, allowFocused bool) (bool, string, error) {
-	params := map[string]any{"target": paneID, "text": workerInstruction(task, message)}
+	// The last Signal, not Task.Done: reopening a Worker ends the done before delivery.
+	signals, err := db.TaskSignals(ctx, task.ID, 1)
+	if err != nil {
+		return false, "", err
+	}
+	sent := message
+	if len(signals) > 0 && signals[0].Verb == "done" {
+		sent.Body += "\n\nThis instruction was delivered after your done. Apply it and run `posse signal done` again without asking first."
+	}
+	params := map[string]any{"target": paneID, "text": workerInstruction(task, sent)}
 	// Only a prompt into an idle agent starts an observable turn. Steering a
 	// working agent has no state change that confirms its submission.
 	confirmTurn := false
