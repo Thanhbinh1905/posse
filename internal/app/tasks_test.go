@@ -100,7 +100,7 @@ func TestGreenhouseWorkerProtocolFetchesRemoteTargetAndDiscardsMismatchedRun(t *
 	protocol := workerProtocol("/posse", project, task, brief, "/scratch", "", members)
 	for _, want := range []string{
 		"run `greenhouse axi inspect`",
-		"If a previous run for this branch has a different target, discard that run with AXI `discard` before starting a new one.",
+		"If a previous run for this branch has a different target, replace it with `greenhouse axi new` before starting the pipeline; if it is still running, first run `greenhouse axi cancel` and wait until `greenhouse axi inspect` shows `cancelled`.",
 		"git fetch origin release",
 		"--title 'fix(start): say Task names are kebab-case'",
 		"--target origin/release",

@@ -78,7 +78,7 @@ func TestContractGreenhouseFailWaitsForAutomaticResume(t *testing.T) {
 	contractWrite(t, filepath.Join(f.root, "bin", "greenhouse"), "#!/bin/sh\nprintf '%s\\n' '"+inspect+"'\n", 0700)
 
 	out, err := f.command(t, task.Worktree, f.workerEnv(t, task), "signal", "fail", "provider unavailable")
-	if err == nil || !strings.Contains(out, resumeAt) || !strings.Contains(out, "backend unavailable (503)") || !strings.Contains(out, "greenhouse axi watch --run run-17 --wait 5m") || !strings.Contains(out, "posse signal ask") {
+	if err == nil || !strings.Contains(out, resumeAt) || !strings.Contains(out, "backend unavailable (503)") || !strings.Contains(out, "greenhouse axi watch --run run-17 --wait 1m") || !strings.Contains(out, "posse signal ask") {
 		t.Fatalf("fail during planned Greenhouse resume was not refused with wait instructions: err=%v\n%s", err, out)
 	}
 	if got := f.show(t, "t1"); got.Declared != "" {

@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -56,19 +54,13 @@ func ensureGreenhouseDaemon(ctx context.Context, db *store.DB, home string, task
 	if err != nil {
 		fix = "Install it with `" + greenhouseInstallCommand + "`, then run `greenhouse axi inspect` outside a Task"
 	} else {
-		const limit = 20 * time.Second
-		startCtx, cancel := context.WithTimeout(ctx, limit)
-		defer cancel()
-		command := exec.CommandContext(startCtx, binary, "axi", "inspect")
-		command.Dir, command.WaitDelay = "/", time.Second
-		command.Env = replaceEnvironment(os.Environ(), "PATH", effectiveUserShellPath(home, os.Getenv("PATH")))
-		var output []byte
-		output, err = command.Output()
+		var output string
+		output, err = runExternalCommand(ctx, externalCommandTimeoutValue(), "/", []string{"PATH=" + effectiveUserShellPath(home, os.Getenv("PATH"))}, true, binary, "axi", "inspect")
 		var answer struct{ Error string }
-		if err != nil && startCtx.Err() != nil {
-			err = fmt.Errorf("no answer within %s", limit)
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("no answer within %s", externalCommandTimeoutValue())
 			fix = "Update it with `" + greenhouseInstallCommand + "`, then run `greenhouse axi inspect` outside a Task to see the cause"
-		} else if err != nil && json.Unmarshal(output, &answer) == nil && answer.Error != "" {
+		} else if err != nil && json.Unmarshal([]byte(output), &answer) == nil && answer.Error != "" {
 			err = errors.New(answer.Error)
 		}
 	}
