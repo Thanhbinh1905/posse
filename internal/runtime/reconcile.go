@@ -146,7 +146,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		}
 		return fmt.Errorf("update observation: %w", err)
 	}
-	pane, found := findPane(snapshot.Panes, task.PaneID, task.PaneLabel)
+	pane, found := findPane(snapshot.Panes, snapshot.RecordedPane(task.PaneID, task.PaneLabel, task.AgentServerStartedAt), task.PaneLabel)
 	if !found {
 		absentSince := task.AgentAbsentSince
 		if absentSince == 0 {
@@ -180,7 +180,7 @@ func reconcileTask(ctx context.Context, db *store.DB, project store.Project, tas
 		absentSince = 0
 	}
 	serverStartedAt := task.AgentServerStartedAt
-	if agentPresent && snapshot.ServerStartedAt != "" && (serverStartedAt == "" || serverStartedAt == snapshot.ServerStartedAt || task.AgentStatus == "working") {
+	if agentPresent && snapshot.ServerStartedAt != "" && (serverStartedAt == "" || serverStartedAt == snapshot.ServerStartedAt || pane.AgentStatus == "working") {
 		serverStartedAt = snapshot.ServerStartedAt
 	}
 	observation := store.TaskObservation{
@@ -203,9 +203,9 @@ func agentStatusSince(task store.Task, status string, now time.Time) int64 {
 }
 
 func reconcileLeadObservation(ctx context.Context, db *store.DB, project store.Project, snapshot herdr.Snapshot, now time.Time) error {
-	paneID, workspaceID := project.LeadPaneID, project.HerdrWorkspaceID
+	paneID, workspaceID := snapshot.RecordedPane(project.LeadPaneID, project.LeadLabel, project.LeadServer), project.HerdrWorkspaceID
 	absentSince := project.LeadAbsentSince
-	pane, found := findPane(snapshot.Panes, project.LeadPaneID, project.LeadLabel)
+	pane, found := findPane(snapshot.Panes, paneID, project.LeadLabel)
 	if found {
 		paneID, workspaceID = pane.PaneID, pane.WorkspaceID
 	}

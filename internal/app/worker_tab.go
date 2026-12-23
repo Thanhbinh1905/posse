@@ -209,14 +209,18 @@ func findTaskPane(panes []herdr.Pane, task store.Task) (herdr.Pane, bool) {
 
 // replaceWorkerPane moves a Task whose stopped agent left an agent record
 // into a fresh pane. The old pane is closed only while its shell is still the
-// foreground.
-func (s *Service) replaceWorkerPane(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, old herdr.Pane, kind string) (herdr.Pane, error) {
+// foreground. An unstarted pane holds only the agent that Herdr is about to
+// resume, so it closes even if that agent started meanwhile.
+func (s *Service) replaceWorkerPane(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task, old herdr.Pane, kind string, unstarted bool) (herdr.Pane, error) {
 	opened, err := s.openWorkerTab(ctx, db, home, project, task, task.WorktreePath, kind)
 	if err != nil {
 		return herdr.Pane{}, err
 	}
 	fresh := herdr.Pane{PaneID: opened.PaneID, WorkspaceID: opened.WorkspaceID, TabID: opened.TabID, Label: task.PaneLabel}
-	group, err := s.paneAgentGroup(ctx, old.PaneID)
+	group := 0
+	if !unstarted {
+		group, err = s.paneAgentGroup(ctx, old.PaneID)
+	}
 	if err != nil {
 		if missingPaneError(err) {
 			return fresh, nil

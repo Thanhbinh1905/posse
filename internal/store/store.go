@@ -981,6 +981,7 @@ type Project struct {
 	DownAt           int64  `toml:"down_at"`
 	CreatedAt        int64  `toml:"created_at"`
 	LastActivityAt   int64  `toml:"last_activity_at"`
+	LeadServer       string `toml:"-"` // Herdr server of the last Lead setup, from lead.lock
 }
 
 // NextTaskLaunchWithIdentity atomically allocates a launch number and records
@@ -1863,19 +1864,19 @@ const projectColumns = `p.id,p.name,p.root,p.kind,CAST(COALESCE((SELECT default_
  p.herdr_workspace_id,p.lead_pane_id,p.lead_label,p.lead_absent_since,p.lead_launches,p.status,p.down_at,p.created_at,p.last_activity_at`
 
 func (db *DB) ProjectByRoot(ctx context.Context, root string) (Project, error) {
-	return scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.root=?`, root))
+	return db.scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.root=?`, root))
 }
 
 func (db *DB) ProjectByName(ctx context.Context, name string) (Project, error) {
-	return scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.name=?`, name))
+	return db.scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.name=?`, name))
 }
 
 func (db *DB) ProjectByID(ctx context.Context, id int64) (Project, error) {
-	return scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.id=?`, id))
+	return db.scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.id=?`, id))
 }
 
 func (db *DB) ProjectByLeadPane(ctx context.Context, paneID string) (Project, error) {
-	return scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.lead_pane_id=?`, paneID))
+	return db.scanProject(db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects p WHERE p.lead_pane_id=?`, paneID))
 }
 
 func (db *DB) Projects(ctx context.Context) ([]Project, error) {
@@ -1886,7 +1887,7 @@ func (db *DB) Projects(ctx context.Context) ([]Project, error) {
 	defer rows.Close()
 	projects := make([]Project, 0)
 	for rows.Next() {
-		project, err := scanProject(rows)
+		project, err := db.scanProject(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -1895,10 +1896,14 @@ func (db *DB) Projects(ctx context.Context) ([]Project, error) {
 	return projects, rows.Err()
 }
 
-func scanProject(row interface{ Scan(...any) error }) (Project, error) {
+func (db *DB) scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	var project Project
 	err := row.Scan(&project.ID, &project.Name, &project.Root, &project.Kind, &project.DefaultBranch, &project.HerdrWorkspaceID,
 		&project.LeadPaneID, &project.LeadLabel, &project.LeadAbsentSince, &project.LeadLaunches, &project.Status, &project.DownAt, &project.CreatedAt, &project.LastActivityAt)
+	if err == nil {
+		server, _ := os.ReadFile(filepath.Join(filepath.Dir(db.Path), "projects", project.Name, "lead.lock"))
+		project.LeadServer = string(server)
+	}
 	return project, err
 }
 

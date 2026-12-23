@@ -2077,7 +2077,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if err != nil {
 		return failure(err)
 	}
-	if found && neverStarted && pane.Agent == "" && !s.paneHasAgentAuthority(ctx, pane.PaneID) {
+	if found && neverStarted && pane.Agent == "" && !s.paneRefusesAgentStart(ctx, pane.PaneID) {
 		if err := s.stopLaunchShell(ctx, task); err != nil {
 			return failure(err)
 		}
@@ -2098,10 +2098,16 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		pane = herdr.Pane{PaneID: opened.PaneID, WorkspaceID: opened.WorkspaceID, TabID: opened.TabID, Label: task.PaneLabel}
 	}
 	legacyWorkspace := isLegacyWorkerWorkspace(snapshot, project, task, pane)
-	if pane.Agent != "" || s.paneHasAgentAuthority(ctx, pane.PaneID) || legacyWorkspace {
-		if pane.Agent != "" || s.paneHasAgentAuthority(ctx, pane.PaneID) {
+	if pane.Agent != "" || s.paneRefusesAgentStart(ctx, pane.PaneID) || legacyWorkspace {
+		// After a restart, Herdr lists a restored agent before it starts its shell.
+		unstarted := false
+		if pane.Agent != "" || s.paneRefusesAgentStart(ctx, pane.PaneID) {
 			if err := track("agent.stop", func() error {
-				return s.stopPaneAgent(ctx, pane.PaneID, pane.Agent)
+				stopErr := s.stopPaneAgent(ctx, pane.PaneID, pane.Agent)
+				if unstarted = missingPaneError(stopErr); unstarted {
+					return nil
+				}
+				return stopErr
 			}); err != nil {
 				return failure(err)
 			}
@@ -2135,9 +2141,9 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 				return failure(err)
 			}
 			pane = herdr.Pane{PaneID: opened.PaneID, WorkspaceID: opened.WorkspaceID, TabID: opened.TabID, Label: task.PaneLabel}
-		} else if s.paneHasAgentAuthority(ctx, pane.PaneID) {
+		} else if unstarted || s.paneRefusesAgentStart(ctx, pane.PaneID) {
 			if err := track("pane.replace", func() error {
-				fresh, replaceErr := s.replaceWorkerPane(ctx, db, home, project, task, pane, kind)
+				fresh, replaceErr := s.replaceWorkerPane(ctx, db, home, project, task, pane, kind, unstarted)
 				pane = fresh
 				return replaceErr
 			}); err != nil {

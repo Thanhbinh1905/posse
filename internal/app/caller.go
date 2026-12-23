@@ -94,11 +94,39 @@ func (s *Service) callerTask(ctx context.Context, db *store.DB) (task store.Task
 		if pane == "" {
 			continue
 		}
-		if task, err = db.TaskByPane(ctx, pane); !store.IsNotFound(err) {
+		if task, err = s.taskByPane(ctx, db, pane); !store.IsNotFound(err) {
 			return task, err
 		}
 	}
 	return task, err
+}
+
+func (s *Service) taskByPane(ctx context.Context, db *store.DB, paneID string) (store.Task, error) {
+	task, err := db.TaskByPane(ctx, paneID)
+	if err == nil && !s.stillRecorded(ctx, paneID, task.PaneLabel, task.AgentServerStartedAt) {
+		return store.Task{}, sql.ErrNoRows
+	}
+	return task, err
+}
+
+func (s *Service) projectByLeadPane(ctx context.Context, db *store.DB, paneID string) (store.Project, error) {
+	project, err := db.ProjectByLeadPane(ctx, paneID)
+	if err == nil && !s.stillRecorded(ctx, paneID, project.LeadLabel, project.LeadServer) {
+		return store.Project{}, sql.ErrNoRows
+	}
+	return project, err
+}
+
+// stillRecorded trusts the record while Herdr does not answer: a busy server
+// must not take a running agent's role away.
+func (s *Service) stillRecorded(ctx context.Context, paneID, label, server string) bool {
+	if s.Herdr == nil || server == "" {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	snapshot, err := s.Herdr.Snapshot(ctx)
+	return err != nil || snapshot.RecordedPane(paneID, label, server) != ""
 }
 
 func plainShellPane(snapshot herdr.Snapshot, paneID string) bool {
@@ -136,10 +164,10 @@ func (s *Service) configCaller(ctx context.Context, db *store.DB) caller {
 		if unboundPane == "" {
 			unboundPane = pane
 		}
-		if task, err := db.TaskByPane(ctx, pane); err == nil {
+		if task, err := s.taskByPane(ctx, db, pane); err == nil {
 			return caller{role: "worker", projectID: task.ProjectID}
 		}
-		if project, err := db.ProjectByLeadPane(ctx, pane); err == nil && lead.role == "" {
+		if project, err := s.projectByLeadPane(ctx, db, pane); err == nil && lead.role == "" {
 			lead = caller{role: "lead", projectID: project.ID, paneID: pane}
 			if verified {
 				lead.paneID = panes[0]
