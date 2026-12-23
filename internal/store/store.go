@@ -854,7 +854,7 @@ func validateTaskDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64
 		switch dependency.Milestone {
 		case "reported":
 			if predecessorType != "research" && predecessorType != "review" {
-				return fmt.Errorf("reported prerequisite %s must be a Research or Review Task; write %[1]s:landed in a Change Brief, or remove it from after:", dependency.TaskID)
+				return fmt.Errorf("reported prerequisite %s must be a Research or Review Task; write %[1]s:landed in a Change Brief, or remove the after: entry", dependency.TaskID)
 			}
 		case "landed":
 			if predecessorType != "change" {
