@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -52,7 +51,7 @@ func TestSkillsProjectListReplacesGlobalListForThatRole(t *testing.T) {
 	}
 }
 
-func TestSkillsBadEntryFailsLoadNamingIt(t *testing.T) {
+func TestSkillsBadEntryIsSkippedWithAWarningNamingIt(t *testing.T) {
 	userHome := t.TempDir()
 	t.Setenv("HOME", userHome)
 	if err := os.MkdirAll(filepath.Join(userHome, "empty"), 0o700); err != nil {
@@ -67,25 +66,26 @@ func TestSkillsBadEntryFailsLoadNamingIt(t *testing.T) {
 		{name: "missing directory", list: `lead = ["~/missing"]`, key: "skills.lead", entry: "~/missing"},
 		{name: "directory without SKILL.md", list: `research = ["~/empty"]`, key: "skills.research", entry: "~/empty"},
 		{name: "path shadowing a bundled skill", list: `change = ["~/clash"]`, key: "skills.change", entry: "~/clash"},
-		{name: "not a list of strings", list: `change = "posse-unslop"`, key: "skills.change", entry: ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			home := t.TempDir()
 			writeConfig(t, filepath.Join(home, "config.toml"), "[skills]\n"+test.list+"\n")
-			_, err := Load(home, "")
-			if err == nil || !strings.Contains(err.Error(), test.key) || !strings.Contains(err.Error(), test.entry) {
-				t.Fatalf("Load error = %v, want one naming %s and %q", err, test.key, test.entry)
+			cfg, err := Load(home, "")
+			if warned := strings.Join(cfg.Warnings, " "); err != nil || !strings.Contains(warned, test.key) || !strings.Contains(warned, test.entry) {
+				t.Fatalf("Load = %v, warnings %q, want one naming %s and %q", err, warned, test.key, test.entry)
 			}
 		})
 	}
-	home := t.TempDir()
-	writeConfig(t, filepath.Join(home, "config.toml"), "[skills]\nworker = [\"posse-unslop\"]\n")
-	if _, err := Load(home, ""); err == nil || !strings.Contains(err.Error(), "skills.worker") {
-		t.Fatalf("unknown role error = %v", err)
+	for key, line := range map[string]string{"skills.worker": `worker = ["posse-unslop"]`, "skills.change": `change = "posse-unslop"`} {
+		home := t.TempDir()
+		writeConfig(t, filepath.Join(home, "config.toml"), "[skills]\n"+line+"\n")
+		if _, err := Load(home, ""); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("%s error = %v", line, err)
+		}
 	}
 }
 
-func TestSkillsBadEntryErrorNamesTheFileThatHoldsTheKey(t *testing.T) {
+func TestSkillsBadEntryWarningNamesTheFileThatHoldsTheKey(t *testing.T) {
 	home := t.TempDir()
 	globalPath := filepath.Join(home, "config.toml")
 	projectPath := filepath.Join(home, "projects", "shop", "config.toml")
@@ -93,14 +93,13 @@ func TestSkillsBadEntryErrorNamesTheFileThatHoldsTheKey(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	var invalid *InvalidError
-	if _, err := Load(home, "shop"); !errors.As(err, &invalid) || invalid.File != globalPath || invalid.Key != "skills.change" {
-		t.Fatalf("global key error = %#v, want file %s", err, globalPath)
+	if cfg, err := Load(home, "shop"); err != nil || !strings.Contains(strings.Join(cfg.Warnings, " "), globalPath+": skills.change") {
+		t.Fatalf("global key warnings = %q, %v, want file %s", cfg.Warnings, err, globalPath)
 	}
 	writeConfig(t, globalPath, "[skills]\nchange = [\"posse-unslop\"]\n")
 	writeConfig(t, projectPath, "[skills]\nreview = [\"posse-nope\"]\n")
-	if _, err := Load(home, "shop"); !errors.As(err, &invalid) || invalid.File != projectPath || invalid.Key != "skills.review" {
-		t.Fatalf("project key error = %#v, want file %s", err, projectPath)
+	if cfg, err := Load(home, "shop"); err != nil || !strings.Contains(strings.Join(cfg.Warnings, " "), projectPath+": skills.review") {
+		t.Fatalf("project key warnings = %q, %v, want file %s", cfg.Warnings, err, projectPath)
 	}
 }
 

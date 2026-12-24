@@ -2,11 +2,11 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -24,25 +24,6 @@ type Skills struct {
 }
 
 var SkillRoles = []string{"lead", "change", "review", "research"}
-
-func (c *Config) ignoreRemovedSkills() {
-	s := &c.Skills
-	var removed []string
-	for _, entries := range []*[]string{&s.Lead, &s.Change, &s.Review, &s.Research} {
-		*entries = slices.DeleteFunc(*entries, func(name string) bool {
-			if name != "posse-tdd" && name != "posse-review" {
-				return false
-			}
-			if !slices.Contains(removed, name) {
-				removed = append(removed, name)
-			}
-			return true
-		})
-	}
-	if len(removed) > 0 {
-		c.Warnings = append(c.Warnings, "Ignoring removed skills: "+strings.Join(removed, ", "))
-	}
-}
 
 // SkillSource is one resolved [skills] entry; Path is empty for a bundled skill.
 type SkillSource struct {
@@ -72,28 +53,31 @@ func (s Skills) Role(role string) []string {
 }
 
 // RoleSkills resolves the configured workflow skills of role in order,
-// dropping repeated entries and the platform skills that always load.
+// dropping repeated entries and the platform skills that always load. The error
+// joins one problem per entry left out; the returned sources stay usable.
 func (c Config) RoleSkills(role string) ([]SkillSource, error) {
 	var sources []SkillSource
+	var dropped []error
 	seen := map[string]string{}
 	for _, name := range setupassets.PlatformSkillNames() {
 		seen[name] = name
 	}
 	for _, entry := range c.Skills.Role(role) {
 		source, err := ResolveSkill(entry)
-		if err != nil {
-			return nil, err
-		}
-		if previous, found := seen[source.Name]; found {
+		if previous, found := seen[source.Name]; err == nil && found {
 			if previous == entry || source.Path == "" {
 				continue
 			}
-			return nil, fmt.Errorf("%q: skill name %s is already selected by %q", entry, source.Name, previous)
+			err = fmt.Errorf("%q: skill name %s is already selected by %q", entry, source.Name, previous)
+		}
+		if err != nil {
+			dropped = append(dropped, err)
+			continue
 		}
 		seen[source.Name] = entry
 		sources = append(sources, source)
 	}
-	return sources, nil
+	return sources, errors.Join(dropped...)
 }
 
 // ResolveSkill turns a [skills] entry into a bundled skill or an absolute
@@ -150,11 +134,14 @@ func skillFrontmatterName(contents string) string {
 	return ""
 }
 
-func (c Config) skillIssues(file string) []error {
+func (c Config) skillIssues() []error {
 	var issues []error
 	for _, role := range SkillRoles {
-		if _, err := c.RoleSkills(role); err != nil {
-			issues = append(issues, &InvalidError{File: c.tableKeyFile("skills", role, file), Key: "skills." + role, Reason: err.Error()})
+		_, err := c.RoleSkills(role)
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, problem := range joined.Unwrap() {
+				issues = append(issues, &InvalidError{File: c.tableKeyFile("skills", role, ""), Key: "skills." + role, Reason: problem.Error()})
+			}
 		}
 	}
 	return issues
