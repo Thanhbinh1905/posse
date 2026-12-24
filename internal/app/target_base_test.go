@@ -400,7 +400,7 @@ func TestWorkspaceLandedPrerequisiteAllowsExplicitMemberBase(t *testing.T) {
 	}
 }
 
-// The clouddbv1 t32 shape: a workspace Change Brief selects one Member's
+// The shop-platform t32 shape: a workspace Change Brief selects one Member's
 // target and no base.
 func TestWorkspaceTaskWithOnlyMemberTargetStartsFromFrozenTarget(t *testing.T) {
 	fastLaunchRetries(t)

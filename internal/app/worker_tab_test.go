@@ -432,13 +432,13 @@ func TestRefreshWorkerDisplayNeverRenamesWorkspaces(t *testing.T) {
 
 func TestOwnsTaskPaneMatchesNamelessAgentByRecordedSession(t *testing.T) {
 	sandbox := t.TempDir()
-	project := store.Project{Name: "clouddbv1"}
+	project := store.Project{Name: "shop-platform"}
 	task := store.Task{
 		Seq:              15,
 		WorktreePath:     sandbox,
 		PaneID:           "wT8:pM",
-		PaneLabel:        "posse:clouddbv1:t15",
-		AgentName:        "posse-clouddbv1-t15-1",
+		PaneLabel:        "posse:shop-platform:t15",
+		AgentName:        "posse-shop-platform-t15-1",
 		AgentSession:     `{"session_id":"01a1425b-3893-75f3-8310-79ae9e6f9b49"}`,
 		AgentSessionKind: "codex",
 	}
