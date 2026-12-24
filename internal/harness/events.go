@@ -143,6 +143,9 @@ func toolSkills(tool string, input map[string]any) []string {
 	return nil
 }
 
+// attachedScript matches a flag that carries the sed, rg or awk script with it.
+var attachedScript = regexp.MustCompile(`^(-[nErsz]*[ef].|--(regexp|expression|file)=)`)
+
 // shellSkills names every skill file the command reads, not those it writes or mentions.
 func shellSkills(command, dir string) (skills []string) {
 	defer func() { _ = recover() }() // An expansion that panics must not lose the hook event.
@@ -189,6 +192,7 @@ func shellSkills(command, dir string) (skills []string) {
 				case (name == "sed" || name == "awk") && strings.HasPrefix(arg, "-") && (strings.HasPrefix(arg, "--in-place") || strings.HasPrefix(strings.TrimLeft(arg[1:], "nErsz"), "i")):
 					return true
 				case strings.HasPrefix(arg, "-"):
+					pattern = pattern && !attachedScript.MatchString(arg)
 				case pattern:
 					pattern = false
 				default:
