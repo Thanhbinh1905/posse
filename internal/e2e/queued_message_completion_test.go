@@ -126,7 +126,6 @@ func TestAnswerReachesWorkingWorkerAndDeliveredMessageIsNotStuck(t *testing.T) {
 	f.ok(t, f.repo, f.env, "config", "set", "stall_after", "4s")
 	task := f.start(t, "t1", "change", "")
 	pass := func(state string) {
-		t.Helper()
 		cmd := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "claude", "--state", state)
 		cmd.Env = f.env
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -134,9 +133,7 @@ func TestAnswerReachesWorkingWorkerAndDeliveredMessageIsNotStuck(t *testing.T) {
 		}
 		runWatchPass(t, f.binary, f.repo, f.leadEnv)
 	}
-	// count is the number of delivered messages minus 100 for each message_delivery Notice.
-	count := func() (n int) {
-		t.Helper()
+	count := func() (n int) { // delivered messages, minus 100 per message_delivery Notice
 		f.withDB(t, func(db *store.DB, _ store.Project) {
 			if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM messages WHERE status='delivered')-100*(SELECT COUNT(*) FROM inbox WHERE json_extract(data_json,'$.posture')='message_delivery')`).Scan(&n); err != nil {
 				t.Fatal(err)
