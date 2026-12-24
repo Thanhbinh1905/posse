@@ -41,6 +41,10 @@ func markedEnvironment(env []string, home string) []string {
 		if strings.HasPrefix(value, MarkerEnv+"=") {
 			continue
 		}
+		// A child that finds the launch shim starts bwrap inside bwrap, which fails.
+		if path, ok := strings.CutPrefix(value, "PATH="); ok {
+			value = "PATH=" + strings.Join(slices.DeleteFunc(filepath.SplitList(path), func(dir string) bool { return strings.HasSuffix(dir, "/harness-home/bin") }), ":")
+		}
 		marked = append(marked, value)
 	}
 	return append(marked, MarkerEnv+"="+home)
