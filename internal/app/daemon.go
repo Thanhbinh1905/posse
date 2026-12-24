@@ -69,7 +69,7 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
-	if err := s.migrateGreenhouseMirrorHooks(ctx.Context, home, db); err != nil {
+	if err := s.migrateGreenhouseMirrorHooks(runCtx, home, db); err != nil {
 		stop()
 		return err
 	}
