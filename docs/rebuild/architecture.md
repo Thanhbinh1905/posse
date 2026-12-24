@@ -459,7 +459,7 @@ Filesystem paths hold config, preferences, knowledge and transient Task files. T
 | User | `posse update` | Install a release and refresh hooks and skills |
 | Lead | `posse start <brief.md|->` | Admit a Task; use `-` to read the Brief from stdin |
 | Lead | `posse send tN [--interrupt] <text>` | Queue an instruction; `--interrupt` first stops the current turn |
-| Lead | `posse status [tN]` | Tasks with postures, deliveries and open Decisions; with `tN`, one Task in full |
+| Lead | `posse status [tN]` | Tasks with postures, deliveries and open Decisions; with `tN`, one Task and its Brief, and with `--full` also the frozen plan |
 | Lead | `posse inbox [--wait]` | Claim and print Notices |
 | Lead | `posse decide <id> <answer> [--quote <text>]` | Answer a Decision |
 | Lead | `posse merge tN` | Merge under I1 and I5 |

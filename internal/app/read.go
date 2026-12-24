@@ -1,10 +1,8 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -719,13 +717,18 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 			}
 			view["wait_reason"] = waitReason
 		}
-		view["plan"] = plan
-		if !ctx.JSON {
+		if parsed.Bool("full") {
 			readable, err := planWithTextInputs(plan)
 			if err != nil {
 				return err
 			}
 			view["plan"] = readable
+		} else {
+			brief, _, err := frozenTaskBrief(task, plan)
+			if err != nil {
+				return err
+			}
+			view["plan"], view["brief"] = planSummary(plan), string(brief)
 		}
 	}
 	if taskNeedsUser(task) {
@@ -1006,49 +1009,28 @@ func noticeTaskName(ctx context.Context, db *store.DB, projectID, id int64) stri
 	return taskDisplayName(task)
 }
 
-// planWithTextInputs renders each frozen input as text so `status <task>` is
-// readable; input bytes that are not valid UTF-8 stay base64 under bytes_base64.
-func planWithTextInputs(plan *store.Plan) (any, error) {
-	encoded, err := json.Marshal(plan)
-	if err != nil {
-		return nil, err
+// planWithTextInputs renders each frozen input as text; bytes that are not valid
+// UTF-8 stay base64 under bytes_base64.
+func planWithTextInputs(plan *store.Plan) (json.RawMessage, error) {
+	type textInput struct {
+		store.Input
+		Bytes  []byte `json:"bytes,omitempty"` // hides the embedded field
+		Text   string `json:"text,omitempty"`
+		Base64 []byte `json:"bytes_base64,omitempty"`
 	}
-	view, err := axi.ParseOrderedJSON(bytes.NewReader(encoded))
-	if err != nil {
-		return nil, err
-	}
-	root, ok := view.(axi.Object)
-	if !ok {
-		return view, nil
-	}
-	for _, field := range root {
-		inputs, ok := field.Value.([]any)
-		if field.Key != "inputs" || !ok {
-			continue
-		}
-		for _, item := range inputs {
-			input, ok := item.(axi.Object)
-			if !ok {
-				continue
-			}
-			for index, entry := range input {
-				if entry.Key != "bytes" {
-					continue
-				}
-				encoded, _ := entry.Value.(string)
-				raw, err := base64.StdEncoding.DecodeString(encoded)
-				if err != nil {
-					continue
-				}
-				if utf8.Valid(raw) {
-					input[index] = axi.Field{Key: "text", Value: string(raw)}
-				} else {
-					input[index] = axi.Field{Key: "bytes_base64", Value: encoded}
-				}
-			}
+	inputs := make([]textInput, len(plan.Inputs))
+	for i, input := range plan.Inputs {
+		inputs[i] = textInput{Input: input}
+		if utf8.Valid(input.Bytes) {
+			inputs[i].Text = string(input.Bytes)
+		} else {
+			inputs[i].Base64 = input.Bytes
 		}
 	}
-	return root, nil
+	return json.Marshal(struct {
+		*store.Plan
+		Inputs []textInput `json:"inputs"`
+	}{plan, inputs})
 }
 
 func taskNeedsUser(task store.Task) bool {
