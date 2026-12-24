@@ -61,8 +61,8 @@ func resolveTaskPlan(ctx context.Context, home string, project store.Project, cf
 		}
 	}
 	for _, member := range members {
-		selected := store.Member{Name: member.Name, Path: member.Path, Base: member.BaseRef, Target: defaultValue(member.TargetBranch, member.DefaultBranch), Delivery: member.MergeMode}
-		if pinsBase(cfg, brief, member.Name, member.DefaultBranch) {
+		selected := store.Member{Name: member.Name, Path: member.Path, Base: member.BaseRef, BaseCommit: member.BaseCommit, Target: defaultValue(member.TargetBranch, member.DefaultBranch), Delivery: member.MergeMode}
+		if member.BaseCommit == "" && pinsBase(cfg, brief, member.Name, member.DefaultBranch) {
 			selected.BaseCommit, err = selectedBaseCommit(ctx, member.Root, member.BaseRef)
 			if err != nil {
 				return store.Plan{}, err
@@ -323,7 +323,7 @@ func selectedBranchRef(ctx context.Context, root, branch, field string) (string,
 			}
 		}
 		if !found {
-			return "", cli.Fail("brief_invalid", fmt.Sprintf("%s branch %q does not exist on origin", field, branch), "Push the branch to origin or choose an existing branch")
+			return "", cli.Fail("brief_invalid", fmt.Sprintf("%s branch %q does not exist on origin", field, branch), "Push the branch to origin or choose an existing branch; after a Task merges, start from its target")
 		}
 		// Admission is read-only. Sandbox acquisition fetches a selected base
 		// only after all choices have been admitted.
@@ -331,7 +331,7 @@ func selectedBranchRef(ctx context.Context, root, branch, field string) (string,
 	}
 	localRef := "refs/heads/" + branch
 	if _, err := gitOutput(ctx, root, "rev-parse", "--verify", localRef+"^{commit}"); err != nil {
-		return "", cli.Fail("brief_invalid", fmt.Sprintf("%s branch %q does not exist", field, branch), "Create the branch locally or choose an existing branch")
+		return "", cli.Fail("brief_invalid", fmt.Sprintf("%s branch %q does not exist", field, branch), "Create the branch locally or choose an existing branch; after a Task merges, start from its target")
 	}
 	return localRef, nil
 }
