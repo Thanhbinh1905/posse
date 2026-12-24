@@ -10,29 +10,7 @@ The name stands for Personal Orchestrated Supervised Separated Executors. Posse 
 
 A Change Task goes from your request to Merge like this:
 
-```mermaid
-sequenceDiagram
-    actor You
-    participant Lead
-    participant Worker
-    You->>Lead: Describe the outcome
-    Lead->>Worker: Start a Task from a Brief
-    Note over Worker: Own Herdr workspace<br/>and Git worktree
-    Worker->>Worker: Make the change and commit
-    alt greenhouse delivery
-        Worker->>Worker: Run Greenhouse, which opens a PR
-    else pr delivery
-        Worker->>Worker: Publish a PR for forge CI
-    else local delivery
-        Worker->>Worker: Keep the committed branch
-    end
-    Worker->>Lead: posse signal done
-    opt autonomy.merge = ask
-        Lead->>You: Ask to merge
-        You->>Lead: Approve
-    end
-    Lead->>Lead: posse merge t1 --execute
-```
+![Posse change flow: You -> Lead -> Workers -> Review + CI -> PR -> Merge, with Workers reporting back to the Lead.](docs/posse-flow.jpg)
 
 ## Install
 
