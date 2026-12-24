@@ -145,11 +145,15 @@ func toolSkills(tool string, input map[string]any) []string {
 
 // shellSkills names every skill file the command reads, not those it writes or mentions.
 func shellSkills(command, dir string) (skills []string) {
+	defer func() { _ = recover() }() // An expansion that panics must not lose the hook event.
 	script, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 	if err != nil {
 		return nil
 	}
-	config := &expand.Config{CmdSubst: func(io.Writer, *syntax.CmdSubst) error { return nil }}
+	config := &expand.Config{
+		CmdSubst:  func(io.Writer, *syntax.CmdSubst) error { return nil },
+		ProcSubst: func(*syntax.ProcSubst) (string, error) { return "", nil },
+	}
 	literal := func(word *syntax.Word) string { s, _ := expand.Literal(config, word); return s }
 	syntax.Walk(script, func(node syntax.Node) bool {
 		stmt, _ := node.(*syntax.Stmt)
@@ -182,7 +186,7 @@ func shellSkills(command, dir string) (skills []string) {
 			pattern := name == "sed" || name == "rg" || name == "awk"
 			for _, arg := range args[1:] {
 				switch {
-				case (name == "sed" || name == "awk") && (strings.HasPrefix(arg, "-i") || strings.HasPrefix(arg, "--in-place")):
+				case (name == "sed" || name == "awk") && strings.HasPrefix(arg, "-") && (strings.HasPrefix(arg, "--in-place") || arg[1] != '-' && strings.Contains(arg, "i")):
 					return true
 				case strings.HasPrefix(arg, "-"):
 				case pattern:
