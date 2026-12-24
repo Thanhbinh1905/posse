@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -29,8 +30,7 @@ type PRObservation struct {
 }
 
 type ProjectWatchState struct {
-	PRConsecutiveFailures int
-	CheckoutCheckedAt     int64
+	CheckoutCheckedAt int64
 }
 
 type MemberWatchError struct {
@@ -45,7 +45,6 @@ type projectWatch struct {
 	state   ProjectWatchState
 	repos   map[string]RepoWatchState
 	members map[[2]string]MemberWatchError
-	fetch   map[string]repoFetchFailure
 }
 
 func (db *DB) watch(id int64) *projectWatch {
@@ -55,7 +54,6 @@ func (db *DB) watch(id int64) *projectWatch {
 	w, _ := db.watches.LoadOrStore(id, &projectWatch{
 		repos:   make(map[string]RepoWatchState),
 		members: make(map[[2]string]MemberWatchError),
-		fetch:   make(map[string]repoFetchFailure),
 	})
 	return w.(*projectWatch)
 }
@@ -107,23 +105,12 @@ func (db *DB) RecordCheckoutAttempt(ctx context.Context, projectID int64, at int
 }
 
 func (db *DB) RecordPRPoll(ctx context.Context, projectID int64, at int64, failureSummary string) (int, error) {
-	w := db.watch(projectID)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	previousFailures := w.state.PRConsecutiveFailures
-	failures := 0
-	if failureSummary != "" {
-		failures = previousFailures + 1
-	}
-	if previousFailures < 3 && failures < 3 {
-		w.state.PRConsecutiveFailures = failures
-		return failures, nil
-	}
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
+	tx, streaks, previous, err := db.advanceStreak(ctx, projectID, at, "pr_poll_streak", "", failureSummary)
+	if err != nil || tx == nil {
 		return 0, err
 	}
 	defer tx.Rollback()
+	previousFailures, failures := previous.ConsecutiveFailures, streaks[""].ConsecutiveFailures
 	if failureSummary == "" && previousFailures >= 3 {
 		data, err := json.Marshal(map[string]any{"consecutive_failures": previousFailures})
 		if err != nil {
@@ -159,85 +146,98 @@ func (db *DB) RecordPRPoll(ctx context.Context, projectID int64, at int64, failu
 			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	w.state.PRConsecutiveFailures = failures
-	return failures, nil
+	return failures, tx.Commit()
 }
 
 const repoFetchFailureNoticeAfter = 3
 
-type repoFetchFailure struct {
+type failureStreak struct {
 	Repo                string `json:"repo"`
 	ConsecutiveFailures int    `json:"consecutive_failures"`
 	Error               string `json:"error"`
 }
 
-// RecordRepoFetchFailure increments one repository's fetch-failure streak and
-// coalesces persistent failures into one Project-level Notice.
-func (db *DB) RecordRepoFetchFailure(ctx context.Context, projectID int64, repo string, at int64, failure string) (int, error) {
-	return db.recordFetch(ctx, projectID, repo, at, failure, false)
+// advanceStreak adds an attempt to repo's streak in events; no failure ends it.
+// The caller commits the transaction, which is nil if repo stays healthy.
+func (db *DB) advanceStreak(ctx context.Context, projectID, at int64, kind, repo, failure string) (*writeTx, map[string]failureStreak, failureStreak, error) {
+	if failure == "" {
+		streaks, err := failureStreaks(ctx, db, projectID, kind)
+		if _, failing := streaks[repo]; !failing {
+			return nil, nil, failureStreak{}, err
+		}
+	}
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return nil, nil, failureStreak{}, err
+	}
+	streaks, err := failureStreaks(ctx, tx, projectID, kind)
+	previous := streaks[repo]
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `DELETE FROM events WHERE task_id IS NULL AND kind=? AND project_id=? AND json_extract(data_json,'$.repo')=?`, kind, projectID, repo)
+	}
+	delete(streaks, repo)
+	if err == nil && failure != "" {
+		streaks[repo] = failureStreak{repo, previous.ConsecutiveFailures + 1, failure}
+		_, err = tx.ExecContext(ctx, `INSERT INTO events(source,kind,project_id,data_json,received_at) VALUES('posse',?,?,json_object('repo',?,'consecutive_failures',?,'error',?),?)`, kind, projectID, repo, previous.ConsecutiveFailures+1, failure, at)
+	}
+	if err != nil {
+		return nil, nil, failureStreak{}, errors.Join(err, tx.Rollback())
+	}
+	return tx, streaks, previous, nil
+}
+
+func failureStreaks(ctx context.Context, q noticeTaskQuerier, projectID int64, kind string) (map[string]failureStreak, error) {
+	var data []byte
+	streaks := map[string]failureStreak{}
+	err := q.QueryRowContext(ctx, `SELECT json_group_object(json_extract(data_json,'$.repo'),json(data_json)) FROM events WHERE task_id IS NULL AND kind=? AND project_id=?`, kind, projectID).Scan(&data)
+	if err == nil {
+		err = json.Unmarshal(data, &streaks)
+	}
+	return streaks, err
 }
 
 // RecordRepoFetchSuccess resets one repository's failure streak. The active
 // Project Notice is acknowledged once no repository remains above the threshold,
 // and one recovery Notice marks that transition.
 func (db *DB) RecordRepoFetchSuccess(ctx context.Context, projectID int64, repo string, at int64) error {
-	_, err := db.recordFetch(ctx, projectID, repo, at, "", true)
+	_, err := db.RecordRepoFetchFailure(ctx, projectID, repo, at, "")
 	return err
 }
-func (db *DB) recordFetch(ctx context.Context, projectID int64, repo string, at int64, failure string, success bool) (int, error) {
-	w := db.watch(projectID)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	prev := w.fetch[repo]
-	count := prev.ConsecutiveFailures + 1
-	if success {
-		count = 0
-	}
-	if count < repoFetchFailureNoticeAfter && prev.ConsecutiveFailures < repoFetchFailureNoticeAfter {
-		w.fetch[repo] = repoFetchFailure{repo, count, failure}
-		return count, nil
-	}
-	var failures []repoFetchFailure
-	for _, name := range slices.Sorted(maps.Keys(w.fetch)) {
-		f := w.fetch[name]
-		if name == repo {
-			f = repoFetchFailure{repo, count, failure}
-		}
-		if f.ConsecutiveFailures >= repoFetchFailureNoticeAfter {
-			failures = append(failures, f)
-		}
-	}
-	tx, err := db.beginTxWithRetry(ctx)
-	if err != nil {
+
+// RecordRepoFetchFailure increments one repository's fetch-failure streak and
+// coalesces persistent failures into one Project Notice; "" ends the streak.
+func (db *DB) RecordRepoFetchFailure(ctx context.Context, projectID int64, repo string, at int64, failure string) (int, error) {
+	tx, streaks, previous, err := db.advanceStreak(ctx, projectID, at, "fetch_streak", repo, failure)
+	if err != nil || tx == nil {
 		return 0, err
 	}
 	defer tx.Rollback()
+	count := streaks[repo].ConsecutiveFailures
+	if count < repoFetchFailureNoticeAfter && previous.ConsecutiveFailures < repoFetchFailureNoticeAfter {
+		return count, tx.Commit()
+	}
+	var failures []failureStreak
+	for _, name := range slices.Sorted(maps.Keys(streaks)) {
+		if streaks[name].ConsecutiveFailures >= repoFetchFailureNoticeAfter {
+			failures = append(failures, streaks[name])
+		}
+	}
 	if err := refreshRepoFetchFailureNoticeTx(ctx, tx, projectID, at, failures); err != nil {
 		return 0, err
 	}
 	if len(failures) == 0 {
-		data, err := json.Marshal(map[string]any{"repositories": []repoFetchFailure{prev}})
+		data, err := json.Marshal(map[string]any{"repositories": []failureStreak{previous}})
 		if err != nil {
 			return 0, err
 		}
-		name := repo
-		if name == "" {
-			name = "Project"
-		}
+		name := cmp.Or(repo, "Project")
 		if err := insertNoticeTx(ctx, tx, Notice{ProjectID: projectID, Kind: "root_fetch_recovered", Summary: "Origin fetch recovered for " + name, DataJSON: string(data), CreatedAt: at}); err != nil {
 			return 0, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	w.fetch[repo] = repoFetchFailure{repo, count, failure}
-	return count, nil
+	return count, tx.Commit()
 }
-func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID int64, at int64, failures []repoFetchFailure) error {
+func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID int64, at int64, failures []failureStreak) error {
 	if len(failures) == 0 {
 		_, err := tx.ExecContext(ctx, `UPDATE inbox SET acked_at=COALESCE(acked_at,?) WHERE project_id=? AND kind='root_fetch_failing' AND acked_at IS NULL`, at, projectID)
 		return err
