@@ -470,7 +470,7 @@ func flushDeferredProjectObservation(ctx context.Context) {
 
 func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, project store.Project, options projectPreparationOptions) (config.Config, error) {
 	if _, err := os.Stat(project.Root); err != nil {
-		if options.watchObservation && s.Herdr != nil {
+		if options.watchObservation && s.Herdr != nil && os.IsNotExist(err) {
 			if parked, err := s.parkDeletedProject(ctx, db, project); parked || err != nil {
 				return config.Config{}, err
 			}
