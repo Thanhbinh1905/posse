@@ -1073,12 +1073,9 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				if observationErr != nil {
 					return result, observationErr
 				}
-				removed, cause, removeErr := cleanUpMergedRemoteBranch(ctx, member.project, member.task, member.repo.Repo, cfg, observation.HeadSHA)
-				if removeErr != nil {
-					return result, removeErr
-				}
+				removed, kept := cleanUpMergedRemoteBranch(ctx, member.project, member.task, member.repo.Repo, cfg, observation.HeadSHA)
 				result.RemoteBranchRemoved = result.RemoteBranchRemoved || removed
-				if cause != "" {
+				for _, cause := range kept {
 					result.RemoteBranchErrors = append(result.RemoteBranchErrors, member.repo.Repo+": "+cause)
 				}
 			}
@@ -1088,15 +1085,15 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 				return result, observationErr
 			}
 			if observationErr == nil && observation.State == "MERGED" {
-				removed, cause, removeErr := cleanUpMergedRemoteBranch(ctx, project, task, "", cfg, observation.HeadSHA)
-				if removeErr != nil {
-					return result, removeErr
-				}
-				result.RemoteBranchRemoved = removed
-				if cause != "" {
-					result.RemoteBranchErrors = append(result.RemoteBranchErrors, cause)
-				}
+				result.RemoteBranchRemoved, result.RemoteBranchErrors = cleanUpMergedRemoteBranch(ctx, project, task, "", cfg, observation.HeadSHA)
 			}
+		}
+	}
+	if len(result.RemoteBranchErrors) > 0 {
+		// Teardown by the daemon has no output, so the Lead reads the cause here.
+		summary := taskIDString(task.Seq) + " merged, but origin keeps a branch. " + strings.Join(result.RemoteBranchErrors, "; ")
+		if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_stuck", Summary: summary, DataJSON: `{"posture":"remote_branch_kept"}`, CreatedAt: currentTime()}, "remote_branch_kept"); err != nil {
+			return result, err
 		}
 	}
 	if err := db.AbandonSubmittingMessagesForTeardown(ctx, task.ID); err != nil {

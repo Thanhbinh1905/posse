@@ -10,83 +10,71 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// deleteMergedRemoteBranch removes only the recorded Task head, after a fresh
-// forge read and an atomic Git lease check against the recorded merged head.
-// It returns an error with the cause when a read or the push fails, and false
-// with no error when the branch must stay or is already gone.
-func deleteMergedRemoteBranch(ctx context.Context, project store.Project, task store.Task, cfg config.Config, headSHA string) (bool, error) {
-	if task.Branch == "" || task.PRURL == "" || headSHA == "" || task.Branch == project.DefaultBranch || task.Branch == taskTargetBranch(project, task) {
+// deleteMergedRemoteBranch removes from origin the Task branch and the head
+// branch of its merged PR, which differs under Greenhouse delivery. Each delete
+// is leased to a tip that is the merged head or part of it. kept names each
+// branch that stays and why.
+func deleteMergedRemoteBranch(ctx context.Context, project store.Project, task store.Task, cfg config.Config, headSHA string) (removed bool, kept []string) {
+	if task.Branch == "" || task.PRURL == "" || headSHA == "" {
 		return false, nil
 	}
+	fail := func(err error) (bool, []string) { return false, []string{task.Branch + ": " + err.Error()} }
 	forge, err := forgeForRepository(ctx, project.Root, cfg, "")
 	if err != nil {
-		return false, fmt.Errorf("resolve forge: %w", err)
+		return fail(fmt.Errorf("resolve forge: %w", err))
 	}
-	merged, err := remotePRMergedAt(ctx, forge, task, headSHA)
-	if err != nil || !merged {
-		return false, err
+	state, head, prBranch, err := readRemotePRHead(ctx, forge, task.PRURL)
+	if err != nil {
+		return fail(fmt.Errorf("read %s: %w", task.PRURL, err))
 	}
-	ref := "refs/heads/" + task.Branch
+	if state != "MERGED" || head != headSHA {
+		return fail(fmt.Errorf("%s is %s at %s, not merged at %s", task.PRURL, state, head, headSHA))
+	}
 	remoteHead, err := gitOutput(ctx, project.Root, "ls-remote", "--symref", "origin", "HEAD")
 	if err != nil {
-		return false, err
+		return fail(err)
 	}
-	defaultKnown := false
-	for _, line := range strings.Split(remoteHead, "\n") {
-		if strings.HasPrefix(line, "ref: refs/heads/") {
-			defaultKnown = true
-			if strings.TrimPrefix(strings.SplitN(line, "\t", 2)[0], "ref: ") == ref {
-				return false, nil
+	symref, _, _ := strings.Cut(remoteHead, "\t")
+	defaultBranch, defaultKnown := strings.CutPrefix(symref, "ref: refs/heads/")
+	if !defaultKnown {
+		return fail(fmt.Errorf("origin HEAD does not name a default branch: %q", remoteHead))
+	}
+	heads, err := gitOutput(ctx, project.Root, "ls-remote", "--heads", "origin", "refs/heads/"+prBranch, "refs/heads/"+task.Branch)
+	if err != nil {
+		return fail(err)
+	}
+	for _, line := range strings.Split(heads, "\n") {
+		tip, ref, _ := strings.Cut(line, "\t")
+		name := strings.TrimPrefix(ref, "refs/heads/")
+		if name != prBranch && name != task.Branch || name == defaultBranch || name == project.DefaultBranch || name == taskTargetBranch(project, task) {
+			continue
+		}
+		if tip != headSHA {
+			// The merged head can hold commits this checkout never had.
+			if _, err := gitOutput(ctx, project.Root, "fetch", "--no-tags", "--no-write-fetch-head", "origin", headSHA); err != nil {
+				kept = append(kept, name+": fetch merged head: "+err.Error())
+				continue
+			}
+			if _, err := gitOutput(ctx, project.Root, "merge-base", "--is-ancestor", tip, headSHA); err != nil {
+				kept = append(kept, fmt.Sprintf("%s: tip %s is not part of merged head %s", name, tip, headSHA))
+				continue
 			}
 		}
+		if _, err := gitOutput(ctx, project.Root, "push", "--force-with-lease="+ref+":"+tip, "origin", ":"+ref); err != nil {
+			kept = append(kept, name+": "+err.Error())
+			continue
+		}
+		removed = true
 	}
-	if !defaultKnown {
-		return false, fmt.Errorf("origin HEAD does not name a default branch: %q", remoteHead)
-	}
-	if atHead, err := remoteBranchAt(ctx, project.Root, ref, headSHA); err != nil || !atHead {
-		return false, err
-	}
-	// Re-read immediately before deletion. The push lease also preserves a
-	// concurrent branch advance between this read and the delete request.
-	if merged, err := remotePRMergedAt(ctx, forge, task, headSHA); err != nil || !merged {
-		return false, err
-	}
-	if atHead, err := remoteBranchAt(ctx, project.Root, ref, headSHA); err != nil || !atHead {
-		return false, err
-	}
-	if _, err := gitOutput(ctx, project.Root, "push", "--force-with-lease="+ref+":"+headSHA, "origin", ":"+ref); err != nil {
-		return false, err
-	}
-	return true, nil
+	return removed, kept
 }
 
-func remotePRMergedAt(ctx context.Context, forge repositoryForge, task store.Task, headSHA string) (bool, error) {
-	state, head, branch, err := readRemotePRHead(ctx, forge, task.PRURL)
-	if err != nil {
-		return false, fmt.Errorf("read %s: %w", task.PRURL, err)
-	}
-	return state == "MERGED" && head == headSHA && branch == task.Branch, nil
-}
-
-func remoteBranchAt(ctx context.Context, root, ref, headSHA string) (bool, error) {
-	remote, err := gitOutput(ctx, root, "ls-remote", "--heads", "origin", ref)
-	if err != nil {
-		return false, err
-	}
-	return strings.TrimSpace(remote) == headSHA+"\t"+ref, nil
-}
-
-// cleanUpMergedRemoteBranch deletes a merged Task branch from origin and
-// returns the cause of a failed deletion.
-func cleanUpMergedRemoteBranch(ctx context.Context, project store.Project, task store.Task, repo string, cfg config.Config, headSHA string) (bool, string, error) {
+// cleanUpMergedRemoteBranch applies the repository's delete_branch_on_merge.
+func cleanUpMergedRemoteBranch(ctx context.Context, project store.Project, task store.Task, repo string, cfg config.Config, headSHA string) (bool, []string) {
 	if !cfg.MemberDeleteBranchOnMerge(repo) {
-		return false, "", nil
+		return false, nil
 	}
-	removed, cause := deleteMergedRemoteBranch(ctx, project, task, cfg, headSHA)
-	if cause != nil {
-		return false, cause.Error(), nil
-	}
-	return removed, "", nil
+	return deleteMergedRemoteBranch(ctx, project, task, cfg, headSHA)
 }
 
 func readRemotePRHead(ctx context.Context, forge repositoryForge, prURL string) (state, head, branch string, err error) {

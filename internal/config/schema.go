@@ -44,7 +44,7 @@ var keySpecs = []KeySpec{
 	{Key: "delivery", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Default: "greenhouse", Meaning: "How Change Task changes are Delivered: greenhouse (a Greenhouse run reviews and repairs the branch and opens a green PR; needs Greenhouse installed), pr (the Worker opens the PR and forge CI gates it) or local (Merge into the local target)."},
 	{Key: "target_branch", Type: TypeString, Default: "", Meaning: "Default PR/MR target branch for Change Tasks; empty uses each repository's default branch."},
 	{Key: "merge_method", Type: TypeString, Allowed: []string{"squash", "merge", "rebase"}, Default: "squash", Meaning: "Merge method used for pull requests."},
-	{Key: "delete_branch_on_merge", Type: TypeBoolean, Default: true, Meaning: "Delete a merged Task branch locally and, for PR/MR delivery, on origin at the exact merged head; false keeps both. Frozen at admission."},
+	{Key: "delete_branch_on_merge", Type: TypeBoolean, Default: true, Meaning: "Delete a merged Task branch locally and, for PR/MR delivery, on origin together with the PR head branch; false keeps them. Frozen at admission."},
 	{Key: "repositories.<member>.forge", Type: TypeString, Allowed: []string{"auto", "github", "gitlab"}, Default: "auto", Meaning: "Detect the Workspace Member's forge or select it explicitly."},
 	{Key: "repositories.<member>.target_branch", Type: TypeString, Default: "", Meaning: "Override the PR/MR target branch for this Workspace Member."},
 	{Key: "repositories.<member>.delivery", Type: TypeString, Allowed: []string{"greenhouse", "pr", "local"}, Meaning: "Override delivery for this Workspace Member. greenhouse needs a github.com origin."},
