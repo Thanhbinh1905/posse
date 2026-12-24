@@ -126,8 +126,7 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 		return err
 	}
 	result := axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "setting", Value: key}, {Key: "value", Value: value}}
-	result = append(result, axi.Field{Key: "help", Value: []any{"Run `posse config show --effective` to inspect merged settings"}})
-	return ctx.Print(result)
+	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse config show --effective` to inspect merged settings"}}))
 }
 
 func (s *Service) configUnset(ctx *axi.Context, args []string) error {
@@ -274,14 +273,15 @@ func validateConfigContents(ctx context.Context, db *store.DB, home, projectName
 				return issue
 			}
 			key := strings.TrimPrefix(invalid.Error(), invalid.File+": ")
-			table, _, _ := strings.Cut(strings.ReplaceAll(key, "[", "."), ".")
+			path := strings.FieldsFunc(key, func(r rune) bool { return strings.ContainsRune(".[:", r) })
+			entries, nested := values[path[0]].(map[string]any)
 			if scope == projectName {
 				ownKeys = append(ownKeys, key)
 				if own == nil {
 					invalid.File = home + strings.TrimPrefix(invalid.File, stagingHome)
 					own = invalid
 				}
-			} else if !slices.Contains(ownKeys, key) || values[table] != nil && invalid.File != config.ConfigPath(stagingHome, "") {
+			} else if !slices.Contains(ownKeys, key) || values[path[0]] != nil && (!nested || entries[path[1]] != nil) && invalid.File != config.ConfigPath(stagingHome, "") {
 				broken = append(broken, "Project "+scope+": "+key)
 			}
 		}
