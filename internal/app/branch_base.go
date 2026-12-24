@@ -5,11 +5,41 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
+
+// selectBase resolves a Brief's base. An unmerged Task named as tN or posse/tN
+// gives its declared head, because its branch may exist only in the mirror.
+func (m *taskMember) selectBase(ctx context.Context, db *store.DB, project store.Project, base string) error {
+	id := strings.TrimPrefix(base, "posse/")
+	tasks, err := db.Tasks(ctx, project.ID, false)
+	if err != nil {
+		return err
+	}
+	index := slices.IndexFunc(tasks, func(task store.Task) bool { return taskIDString(task.Seq) == id && !task.Merged() })
+	if index < 0 {
+		m.BaseRef, err = selectedBranchRef(ctx, m.Root, base, "base")
+		return err
+	}
+	task := tasks[index]
+	heads, err := declaredHeads(ctx, db, task)
+	if err != nil {
+		return err
+	}
+	name, where := "", ""
+	if project.Kind == store.ProjectKindWorkspace {
+		name, where = m.Name, " in member "+m.Name
+	}
+	if !task.Done() || heads[name] == "" {
+		return cli.Fail("brief_invalid", "base Task "+id+" has no declared head"+where, "Name a Change Task whose Worker has signalled done; in a workspace, one that includes the member, such as `base: {api: "+id+"}`")
+	}
+	m.BaseRef, m.BaseCommit = task.Branch, heads[name]
+	return nil
+}
 
 // selectedBaseCommit reads the selected branch's tip without fetching or moving
 // any ref. The branch name remains in the plan alongside this pinned commit.

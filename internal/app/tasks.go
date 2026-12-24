@@ -163,7 +163,6 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if project.Kind == store.ProjectKindRepo && brief.Type == "change" && mode != "local" && originHost(ctx.Context, project.Root) == "" {
 		return cli.Fail("git_failed", "Project "+project.Name+" has no origin remote to open a pull request against", "Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `delivery: pr` from the Brief to Merge locally")
 	}
-	baseRef := project.DefaultBranch
 	var reviewsTaskID int64
 	var reviewedTask *store.Task
 	var reviewTargets []store.ReviewTarget
@@ -193,7 +192,6 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 				return cli.Fail("brief_invalid", err.Error())
 			}
 			reportReview = &reportReviewTarget{ReportTaskID: reviewed.ID, ReportDigest: reviewed.ReportDigest, ManifestJSON: reviewed.ReportManifestJSON}
-			baseRef = project.DefaultBranch
 		} else if reviewed.Type == "change" {
 			if reviewed.Branch == "" {
 				return cli.Fail("brief_invalid", "the reviewed Task has no branch to inspect")
@@ -205,7 +203,6 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			if err != nil {
 				return cli.Fail("brief_invalid", "cannot pin the reviewed Change revision: "+err.Error())
 			}
-			baseRef = reviewed.Branch
 		} else {
 			return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report; write review_of: t12 with the ID of a Change Task or a spec or tickets Research Task")
 		}
@@ -219,7 +216,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			return reviewSessionFailure(resolution.Profile, refusal)
 		}
 	}
-	members, workspaceMode, err := s.planTaskMembersWithChoice(ctx.Context, db, project, cfg, brief, reviewedTask, choice != nil)
+	members, mode, err := s.planTaskMembersWithChoice(ctx.Context, db, project, cfg, brief, reviewedTask, choice != nil)
 	if err != nil {
 		return err
 	}
@@ -245,34 +242,6 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			if err := requireGitUnbornTaskSupport(ctx.Context); err != nil {
 				return err
 			}
-		}
-	}
-	targetBranch := ""
-	if !project.HasMembers() && brief.Type == "change" {
-		if brief.Base != "" {
-			baseRef, err = selectedBranchRef(ctx.Context, project.Root, brief.Base, "base")
-			if err != nil {
-				return err
-			}
-		}
-		var targetSelected bool
-		targetBranch, targetSelected = targetBranchForTask(cfg, brief, "", project.DefaultBranch)
-		if targetSelected {
-			targetRef, err := selectedBranchRef(ctx.Context, project.Root, targetBranch, "target")
-			if err != nil {
-				return err
-			}
-			if baseFromTarget(cfg, brief, "", project.DefaultBranch) {
-				baseRef = targetRef
-			}
-		}
-	}
-	if project.HasMembers() {
-		// Each member records its own base, target branch and Merge Mode; the Task keeps the strictest.
-		baseRef, mode = "", workspaceMode
-	} else if baseRef == project.DefaultBranch {
-		if baseRef, err = defaultBranchBase(ctx.Context, project); err != nil {
-			return err
 		}
 	}
 	admissionLock, err := acquireAdmissionLock(ctx.Context, filepath.Join(home, "projects", project.Name))
@@ -303,7 +272,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		Type: brief.Type, ReviewsTaskID: reviewsTaskID, Title: brief.Title, ShortName: name, State: store.StateActive, ReportKind: brief.ReportKind,
 		Profile: resolution.Profile, DispatchRule: resolution.Rule, MergeMode: mode,
 		AutonomyMerge: "ask",
-		Branch:        branch, BaseRef: baseRef, TargetBranch: targetBranch, ReviewTargets: reviewTargets,
+		Branch:        branch, ReviewTargets: reviewTargets,
 	}
 	plan, err := resolveTaskPlan(ctx.Context, home, project, cfg, task, resolution, sourceBriefPath, briefData, members, choice)
 	if err != nil {
