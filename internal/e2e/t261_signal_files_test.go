@@ -27,11 +27,35 @@ func TestSignalFilesAcceptWorktreeReportWithSymlinkedHome(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(research.WorktreePath, "report.md"), []byte("Task report\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(fixture.binary, "signal", "done", "Research complete", "--report", "report.md")
-	command.Dir, command.Env = research.WorktreePath, workerSignalEnv(fixture, research)
-	output, err := command.CombinedOutput()
+	real, err := filepath.EvalSymlinks(research.WorktreePath)
 	if err != nil {
-		t.Fatalf("worktree report was rejected with symlinked POSSE_HOME: %v: %s", err, output)
+		t.Fatal(err)
+	}
+	link := research.WorktreePath
+	if real == link {
+		t.Fatalf("worktree %q is not reached through a symlink", real)
+	}
+	for _, name := range []string{"by-link.md", "by-real.md", "relative.md"} {
+		if err := os.WriteFile(filepath.Join(real, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(brief, filepath.Join(real, "escape.md")); err != nil {
+		t.Fatal(err)
+	}
+	signal := func(args ...string) (string, error) {
+		command := exec.Command(fixture.binary, append([]string{"signal", "done", "Research complete", "--report", "report.md"}, args...)...)
+		command.Dir, command.Env = research.WorktreePath, workerSignalEnv(fixture, research)
+		output, err := command.CombinedOutput()
+		return string(output), err
+	}
+	for _, path := range []string{filepath.Join(link, "escape.md"), filepath.Join(real, "escape.md"), brief} {
+		if output, err := signal("--file", path); err == nil || !strings.Contains(output, "must stay inside") {
+			t.Fatalf("outside attachment %q was not refused: %v: %s", path, err, output)
+		}
+	}
+	if output, err := signal("--file", filepath.Join(link, "by-link.md"), "--file", filepath.Join(real, "by-real.md"), "--file", "relative.md"); err != nil {
+		t.Fatalf("worktree files were rejected with symlinked POSSE_HOME: %v: %s", err, output)
 	}
 	fixture.waitState(t, "t1", stateReported)
 }
