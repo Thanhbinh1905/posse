@@ -27,22 +27,27 @@ func buildInfoValue(key string) string {
 	return ""
 }
 
-func displayVersion(version string) string {
-	revision, buildTime, dirty := buildInfoValue("vcs.revision"), buildInfoValue("vcs.time"), ""
-	if buildInfoValue("vcs.modified") == "true" {
-		dirty = "-dirty"
-	}
-	if revision == "" {
-		return version
-	}
+func buildCommit() string {
+	revision := buildInfoValue("vcs.revision")
 	if len(revision) > 8 {
 		revision = revision[:8]
+	}
+	if revision != "" && buildInfoValue("vcs.modified") == "true" {
+		revision += "-dirty"
+	}
+	return revision
+}
+
+func displayVersion(version string) string {
+	commit, buildTime := buildCommit(), buildInfoValue("vcs.time")
+	if commit == "" {
+		return version
 	}
 	if version == "dev" {
 		version += "+main"
 	}
 	parsed, _ := time.Parse(time.RFC3339, buildTime)
-	return fmt.Sprintf("%s (%s, %s%s)", version, parsed.UTC().Format("2006-01-02 15:04 UTC"), revision, dirty)
+	return fmt.Sprintf("%s (%s, %s)", version, parsed.UTC().Format("2006-01-02 15:04 UTC"), commit)
 }
 
 func main() {
@@ -76,6 +81,7 @@ func main() {
 	}
 	service.Version = version
 	service.BuildRevision = buildInfoValue("vcs.revision")
+	service.BuildCommit = buildCommit()
 	cli := service.CLI()
 	cli.Version = displayVersion(version)
 	if code := cli.Run(args); code != 0 {

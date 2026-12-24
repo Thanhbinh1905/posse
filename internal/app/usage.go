@@ -216,6 +216,14 @@ func userSessions(kind string) string {
 	return filepath.Join(harnessLayouts[kind].userDir(home), harnessLayouts[kind].sessions)
 }
 
+func (s *Service) usageVersion() string {
+	version := s.currentVersion()
+	if version == "dev" && s.BuildCommit != "" {
+		version += "+" + s.BuildCommit
+	}
+	return version
+}
+
 // saveTaskUsage records what the Task used since an interrupted Teardown last
 // recorded it, before the Teardown deletes the sessions.
 func (s *Service) saveTaskUsage(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) error {
@@ -239,13 +247,13 @@ func (s *Service) saveTaskUsage(ctx context.Context, db *store.DB, home string, 
 	if last != 0 && scan.fresh == 0 {
 		return nil
 	}
-	rows := map[string][]any{"usage": scan.rows(s.currentVersion(), cmp.Or(task.Model, "unknown"))}
+	rows := map[string][]any{"usage": scan.rows(s.usageVersion(), cmp.Or(task.Model, "unknown"))}
 	if last == 0 {
 		limited, cancel := context.WithTimeout(ctx, taskUsageTimeout)
 		defer cancel()
 		members, err := s.mergeMembers(limited, db, project, task)
 		if err != nil {
-			rows["greenhouse_usage"] = []any{usageRow{Version: s.currentVersion(), Model: "unknown", Incomplete: true}}
+			rows["greenhouse_usage"] = []any{usageRow{Version: s.usageVersion(), Model: "unknown", Incomplete: true}}
 		}
 		if task.Merged() {
 			rows["changed_lines"] = []any{s.changedLines(limited, members)}
@@ -288,18 +296,18 @@ func (s *Service) saveLeadUsage(ctx context.Context, db *store.DB, project store
 			return info.ModTime().UnixMilli() >= last
 		})
 	}
-	return db.RecordUsage(ctx, now, project.ID, 0, map[string][]any{"usage": scan.rows(s.currentVersion(), "unknown")})
+	return db.RecordUsage(ctx, now, project.ID, 0, map[string][]any{"usage": scan.rows(s.usageVersion(), "unknown")})
 }
 
 // greenhouseUsage lists the model attempts of the latest Greenhouse run.
 func (s *Service) greenhouseUsage(ctx context.Context, task store.Task) []any {
 	run, err := s.readGreenhouseRun(ctx, task.WorktreePath, "")
 	if err != nil {
-		return []any{usageRow{Version: s.currentVersion(), Model: "unknown", Incomplete: true}}
+		return []any{usageRow{Version: s.usageVersion(), Model: "unknown", Incomplete: true}}
 	}
 	var rows []any
 	for _, attempt := range run.attempts {
-		rows = append(rows, map[string]any{"version": s.currentVersion(), "model": cmp.Or(attempt.Model, attempt.Backend), "tokens": attempt.Usage, "incomplete": attempt.Usage == nil})
+		rows = append(rows, map[string]any{"version": s.usageVersion(), "model": cmp.Or(attempt.Model, attempt.Backend), "tokens": attempt.Usage, "incomplete": attempt.Usage == nil})
 	}
 	return rows
 }
@@ -341,7 +349,7 @@ func (s *Service) changedLines(ctx context.Context, members []mergeMember) map[s
 		}
 	}
 	if incomplete {
-		return map[string]any{"version": s.currentVersion(), "incomplete": true}
+		return map[string]any{"version": s.usageVersion(), "incomplete": true}
 	}
-	return map[string]any{"version": s.currentVersion(), "added": added, "deleted": deleted}
+	return map[string]any{"version": s.usageVersion(), "added": added, "deleted": deleted}
 }
