@@ -20,7 +20,7 @@ func (s *Service) openInspectionDB(ctx context.Context) (*store.DB, string, bool
 	}
 	if s.workerCaller(ctx, home) {
 		db, err := store.Open(home)
-		return db, home, true, schemaFailure(err)
+		return db, home, true, schemaFailure(err, home)
 	}
 	db, _, err := s.openDB()
 	return db, home, false, err
