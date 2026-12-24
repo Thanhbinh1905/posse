@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -106,16 +107,13 @@ func (s *Service) placeWorkerWorkspace(ctx context.Context, db *store.DB, home s
 	if workerIndex >= leadIndex+1 && workerIndex < blockEnd {
 		return
 	}
-	insertIndex := blockEnd
-	if workerIndex < insertIndex {
-		insertIndex--
+	// Herdr's insert_index counts the list before the move removes the Worker.
+	at := blockEnd
+	if workerIndex < at {
+		at--
 	}
-	withoutWorker := append([]string(nil), ids[:workerIndex]...)
-	withoutWorker = append(withoutWorker, ids[workerIndex+1:]...)
-	expected := append([]string(nil), withoutWorker[:insertIndex]...)
-	expected = append(expected, workerID)
-	expected = append(expected, withoutWorker[insertIndex:]...)
-	raw, err := s.herdrCall(ctx, "workspace.move", map[string]any{"workspace_id": workerID, "insert_index": insertIndex})
+	expected := slices.Insert(slices.Delete(slices.Clone(ids), workerIndex, workerIndex+1), at, workerID)
+	raw, err := s.herdrCall(ctx, "workspace.move", map[string]any{"workspace_id": workerID, "insert_index": blockEnd})
 	if err != nil {
 		log.Printf("posse: could not order Worker workspace %s after Lead workspace %s: %v", workerID, leadID, err)
 		return
@@ -134,19 +132,7 @@ func (s *Service) placeWorkerWorkspace(ctx context.Context, db *store.DB, home s
 	for i, workspace := range result.Workspaces {
 		actual[i] = workspace.WorkspaceID
 	}
-	if !equalWorkspaceOrder(actual, expected) {
+	if !slices.Equal(actual, expected) {
 		log.Printf("posse: could not verify order of Worker workspace %s: returned workspace order differs from requested order", workerID)
 	}
-}
-
-func equalWorkspaceOrder(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }

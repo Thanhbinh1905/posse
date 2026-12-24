@@ -92,6 +92,9 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 			continue
 		}
 		pane, found := findTaskPane(snapshot.Panes, task)
+		if found && pane.WorkspaceID != project.HerdrWorkspaceID {
+			s.placeWorkerWorkspace(ctx, db, home, project.ID, task.ID, project.HerdrWorkspaceID, pane.WorkspaceID)
+		}
 		running := task.AgentServerStartedAt == snapshot.ServerStartedAt && hasLiveAgent(pane) || task.AgentServerStartedAt == "" && paneAgentRunning(pane)
 		if found && running {
 			unconfined, err := s.taskHarnessUnconfined(ctx, task, pane, cfg.Sandbox.Confine, taskKind(cfg, task))
