@@ -44,7 +44,6 @@ type projectWatch struct {
 	mu      sync.Mutex
 	state   ProjectWatchState
 	repos   map[string]RepoWatchState
-	heads   map[string]string
 	members map[[2]string]MemberWatchError
 	fetch   map[string]repoFetchFailure
 }
@@ -55,7 +54,6 @@ func (db *DB) watch(id int64) *projectWatch {
 	}
 	w, _ := db.watches.LoadOrStore(id, &projectWatch{
 		repos:   make(map[string]RepoWatchState),
-		heads:   make(map[string]string),
 		members: make(map[[2]string]MemberWatchError),
 		fetch:   make(map[string]repoFetchFailure),
 	})
@@ -275,19 +273,9 @@ func refreshRepoFetchFailureNoticeTx(ctx context.Context, tx *writeTx, projectID
 }
 
 // RecordRootBehind raises one root_behind Notice per new upstream head of a
-// repository: the Project itself (repo "") or one workspace member.
+// repository: the Project itself (repo "") or one workspace member. The inbox
+// remembers announced heads across processes.
 func (db *DB) RecordRootBehind(ctx context.Context, projectID int64, repo string, at int64, head string, behind int, reason string) (bool, error) {
-	w := db.watch(projectID)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	previous := w.heads[repo]
-	dedupeHead := head
-	if dedupeHead == "" {
-		dedupeHead = "error:" + reason
-	}
-	if dedupeHead == previous {
-		return false, nil
-	}
 	fields := map[string]any{"upstream_head": head, "commits_behind": behind, "reason": reason}
 	subject := "Project checkout"
 	if repo != "" {
@@ -302,20 +290,16 @@ func (db *DB) RecordRootBehind(ctx context.Context, projectID int64, repo string
 	if head == "" {
 		summary = subject + " could not sync from origin: " + reason
 	}
-	_, err = db.CreateNotice(ctx, Notice{ProjectID: projectID, Kind: "root_behind", Summary: summary, DataJSON: string(data), CreatedAt: at})
+	result, err := db.ExecContext(ctx, `INSERT INTO inbox(project_id,kind,summary,data_json,created_at) SELECT ?,'root_behind',?,?,?
+WHERE NOT EXISTS(SELECT 1 FROM inbox WHERE project_id=? AND kind='root_behind' AND json_extract(data_json,'$.upstream_head')=? AND COALESCE(json_extract(data_json,'$.repo'),'')=?)`,
+		projectID, summary, string(data), at, projectID, head, repo)
 	if err != nil {
 		return false, err
 	}
-	w.heads[repo] = dedupeHead
-	return true, nil
+	created, err := result.RowsAffected()
+	return created > 0, err
 }
-func (db *DB) ClearRootBehind(ctx context.Context, projectID int64, repo string, at int64) error {
-	w := db.watch(projectID)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	delete(w.heads, repo)
-	return nil
-}
+
 func (db *DB) LatestPRObservation(ctx context.Context, taskID int64) (PRObservation, error) {
 	var observation PRObservation
 	err := db.QueryRowContext(ctx, `SELECT id, project_id, task_id, pr_url, head_sha, state, checks, review, mergeable, merge_commit, merged_into, observed_at FROM deliveries WHERE task_id=? ORDER BY id DESC LIMIT 1`, taskID).

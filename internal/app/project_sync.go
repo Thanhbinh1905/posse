@@ -244,9 +244,6 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 	}
 	if localAhead > 0 && result.CommitsBehind == 0 {
 		result.Status = "local_ahead"
-		if err := db.ClearRootBehind(ctx, project.ID, target.Name, now.UnixMilli()); err != nil {
-			return result, err
-		}
 		return result, nil
 	}
 	currentBranch, branchErr := gitOutput(ctx, target.Root, "branch", "--show-current")
@@ -312,17 +309,11 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 			}
 		}
 		result.Status = "updated"
-		if err := db.ClearRootBehind(ctx, project.ID, target.Name, now.UnixMilli()); err != nil {
-			return result, err
-		}
 		return result, nil
 	}
 	if !defaultCheckedOut && localAhead == 0 {
 		if _, err := gitFetch(ctx, target.Root, "--no-tags", "origin", target.DefaultBranch+":refs/heads/"+target.DefaultBranch); err == nil {
 			result.Status = "updated"
-			if err := db.ClearRootBehind(ctx, project.ID, target.Name, now.UnixMilli()); err != nil {
-				return result, err
-			}
 			return result, nil
 		} else {
 			result.Err = err
@@ -331,9 +322,6 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 	}
 	if result.CommitsBehind == 0 {
 		result.Status = "current"
-		if err := db.ClearRootBehind(ctx, project.ID, target.Name, now.UnixMilli()); err != nil {
-			return result, err
-		}
 		return result, nil
 	}
 	switch {
