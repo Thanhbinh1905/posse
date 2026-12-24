@@ -128,8 +128,10 @@ func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string,
 		return err
 	}
 	for _, project := range projects {
-		err := migrateProjectMirrorHooks(ctx, home, db, project)
-		settleWatchPhase(&axi.Context{Context: ctx, ErrOut: os.Stderr}, db, project, &watchPassState{lastFailures: map[string]string{}}, "startup", err)
+		for err := store.ErrBusy; store.IsOnlyBusy(err) && ctx.Err() == nil; {
+			err = migrateProjectMirrorHooks(ctx, home, db, project)
+			settleWatchPhase(&axi.Context{Context: ctx, ErrOut: os.Stderr}, db, project, &watchPassState{lastFailures: map[string]string{}}, "startup", err)
+		}
 	}
 	return nil
 }
@@ -150,8 +152,6 @@ func migrateProjectMirrorHooks(ctx context.Context, home string, db *store.DB, p
 		mirror := filepath.Join(home, "mirrors", project.Name, target.Name+".git")
 		if _, err := os.Stat(filepath.Join(mirror, "HEAD")); os.IsNotExist(err) {
 			continue
-		} else if err != nil {
-			return err
 		}
 		lock, err := acquireFileLock(ctx, mirror+".lock")
 		if err != nil {
