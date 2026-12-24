@@ -463,7 +463,7 @@ func TestContextPrintsOnlyForRecordedPane(t *testing.T) {
 	if code := cli.Run([]string{"_context"}); code != 0 {
 		t.Fatalf("context failed: %s", errorsOut)
 	}
-	if got, want := output.String(), "role: lead\nproject: shop\nnext: Run `posse up --instructions` to read the Lead protocol and continue\n"; got != want {
+	if got, want := output.String(), "role: lead\nproject: shop\nnext: Run `posse up --instructions` to read the Lead protocol and continue\n"; !strings.HasPrefix(got, want) || !strings.Contains(got, "\ndelegation: ") {
 		t.Fatalf("Lead context = %q, want %q", got, want)
 	}
 	output.Reset()
