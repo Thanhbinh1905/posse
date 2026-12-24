@@ -163,7 +163,6 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if project.Kind == store.ProjectKindRepo && brief.Type == "change" && mode != "local" && originHost(ctx.Context, project.Root) == "" {
 		return cli.Fail("git_failed", "Project "+project.Name+" has no origin remote to open a pull request against", "Add one with `git remote add origin <url>` and push "+project.DefaultBranch+", or remove `delivery: pr` from the Brief to Merge locally")
 	}
-	baseRef := project.DefaultBranch
 	var reviewsTaskID int64
 	var reviewedTask *store.Task
 	var reviewTargets []store.ReviewTarget
@@ -193,7 +192,6 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 				return cli.Fail("brief_invalid", err.Error())
 			}
 			reportReview = &reportReviewTarget{ReportTaskID: reviewed.ID, ReportDigest: reviewed.ReportDigest, ManifestJSON: reviewed.ReportManifestJSON}
-			baseRef = project.DefaultBranch
 		} else if reviewed.Type == "change" {
 			if reviewed.Branch == "" {
 				return cli.Fail("brief_invalid", "the reviewed Task has no branch to inspect")
@@ -205,7 +203,6 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			if err != nil {
 				return cli.Fail("brief_invalid", "cannot pin the reviewed Change revision: "+err.Error())
 			}
-			baseRef = reviewed.Branch
 		} else {
 			return cli.Fail("brief_invalid", "review_of must identify a Change Task or publication-bound Report; write review_of: t12 with the ID of a Change Task or a spec or tickets Research Task")
 		}
@@ -219,7 +216,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			return reviewSessionFailure(resolution.Profile, refusal)
 		}
 	}
-	members, workspaceMode, err := s.planTaskMembersWithChoice(ctx.Context, db, project, cfg, brief, reviewedTask, choice != nil)
+	members, mode, err := s.planTaskMembersWithChoice(ctx.Context, db, project, cfg, brief, reviewedTask, choice != nil)
 	if err != nil {
 		return err
 	}
@@ -245,34 +242,6 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			if err := requireGitUnbornTaskSupport(ctx.Context); err != nil {
 				return err
 			}
-		}
-	}
-	targetBranch := ""
-	if !project.HasMembers() && brief.Type == "change" {
-		if brief.Base != "" {
-			baseRef, err = selectedBranchRef(ctx.Context, project.Root, brief.Base, "base")
-			if err != nil {
-				return err
-			}
-		}
-		var targetSelected bool
-		targetBranch, targetSelected = targetBranchForTask(cfg, brief, "", project.DefaultBranch)
-		if targetSelected {
-			targetRef, err := selectedBranchRef(ctx.Context, project.Root, targetBranch, "target")
-			if err != nil {
-				return err
-			}
-			if baseFromTarget(cfg, brief, "", project.DefaultBranch) {
-				baseRef = targetRef
-			}
-		}
-	}
-	if project.HasMembers() {
-		// Each member records its own base, target branch and Merge Mode; the Task keeps the strictest.
-		baseRef, mode = "", workspaceMode
-	} else if baseRef == project.DefaultBranch {
-		if baseRef, err = defaultBranchBase(ctx.Context, project); err != nil {
-			return err
 		}
 	}
 	admissionLock, err := acquireAdmissionLock(ctx.Context, filepath.Join(home, "projects", project.Name))
@@ -303,7 +272,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		Type: brief.Type, ReviewsTaskID: reviewsTaskID, Title: brief.Title, ShortName: name, State: store.StateActive, ReportKind: brief.ReportKind,
 		Profile: resolution.Profile, DispatchRule: resolution.Rule, MergeMode: mode,
 		AutonomyMerge: "ask",
-		Branch:        branch, BaseRef: baseRef, TargetBranch: targetBranch, ReviewTargets: reviewTargets,
+		Branch:        branch, ReviewTargets: reviewTargets,
 	}
 	plan, err := resolveTaskPlan(ctx.Context, home, project, cfg, task, resolution, sourceBriefPath, briefData, members, choice)
 	if err != nil {
@@ -1144,9 +1113,9 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 			work += " This publication-bound Report must remain complete and reproducible. Posse seals the Report and every saved attachment into an immutable digest at Teardown. The Lead cannot treat a done Signal, Notice acknowledgement or `autonomy.review` as User acceptance. Only the User accepts this exact digest after a current independent Report review."
 		}
 	}
-	isolation := "Run any Herdr or posse experiment against an isolated Herdr server and a POSSE_HOME under a temp dir (unset every HERDR_* variable, then point XDG_CONFIG_HOME and POSSE_HOME there); never touch panes, tabs or workspaces you did not create. Never touch the User's session (`systemctl --user`, `loginctl`). Avoid `rm` with globs or shell-expanded targets and other shell commands whose target cannot be resolved statically; Claude Code stops at a dialog for them even without a permission prompt."
+	isolation := "Run any Herdr or posse experiment against an isolated Herdr server and a POSSE_HOME under a temp dir (unset every HERDR_* variable, then point XDG_CONFIG_HOME and POSSE_HOME there); never touch panes, tabs or workspaces you did not create. Never touch the User's session (`systemctl --user`, `loginctl`)."
 	workerCache := workerGoBuildCachePath(home)
-	temporaryFiles := fmt.Sprintf("Use the Posse-owned Task scratch directory `%s` for every temporary file, repro fixture, test home and Task-specific cache. Posse exports `TMPDIR`, `GOTMPDIR`, `TMP` and `TEMP` to this directory. Do not write temporary data to `/tmp` or the Sandbox. A tool that hard-codes `/tmp` can use it: unless writing there fails, `/tmp` belongs to this Task alone and is deleted when the Task closes. The User and the Lead cannot open a path there, and you cannot see a file they name there; ask for another path. Go builds use the shared Posse-owned `GOCACHE` at `%s`, which is shared across Tasks and periodically pruned; `GOMODCACHE` remains the user's shared module cache. Do not create per-Task Go caches.", scratchPath, workerCache)
+	temporaryFiles := fmt.Sprintf("Use the Posse-owned Task scratch directory `%s` for every temporary file, repro fixture, test home and Task-specific cache. Posse exports `TMPDIR`, `GOTMPDIR`, `TMP` and `TEMP` to this directory. Do not write temporary data to `/tmp` or the Sandbox. Do not delete scratch files; Posse removes them at teardown. When a delete is really needed, run it as its own plain `rm` with a literal path, not inside `sh -c` or a shell function. Avoid globs, shell-expanded targets and other shell commands whose target cannot be resolved statically; Claude Code stops at a dialog for all of these even without a permission prompt. A tool that hard-codes `/tmp` can use it: unless writing there fails, `/tmp` belongs to this Task alone and is deleted when the Task closes. The User and the Lead cannot open a path there, and you cannot see a file they name there; ask for another path. Go builds use the shared Posse-owned `GOCACHE` at `%s`, which is shared across Tasks and periodically pruned; `GOMODCACHE` remains the user's shared module cache. Do not create per-Task Go caches.", scratchPath, workerCache)
 	evidenceInstruction := "Change evidence belongs in `posse publish --proof-file`."
 	greenhouseMember := merge == "greenhouse"
 	for _, member := range members {

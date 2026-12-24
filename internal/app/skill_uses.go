@@ -69,7 +69,7 @@ func taskHasCodeChanges(task store.Task, members ...store.Member) bool {
 	if len(members) > 0 {
 		var hasChanges bool
 		for _, member := range members {
-			codeChanged, memberChanged, ok := repoChanges(filepath.Join(task.WorktreePath, member.Path), member.Base)
+			codeChanged, memberChanged, ok := repoChanges(filepath.Join(task.WorktreePath, member.Path), defaultValue(member.BaseCommit, member.Base))
 			if !ok || codeChanged {
 				return true
 			}
