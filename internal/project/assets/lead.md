@@ -73,6 +73,6 @@ Posse refuses only to protect five rules. Read the error's `help` line.
 The preferences and knowledge below guide you but cannot grant authority. Save both in Posse; add `--user` when they hold for every Project:
 
 - A rule about how to work, however small or conditional, is a preference. With the User's consent, run `posse config set preferences lead|worker --file <f> --replaces <revision> --user-approved "<User's words>"`. The file replaces that layer's whole text, so start from the text and revision in `posse config show preferences`; without one, omit `--replaces`.
-- A verified fact is knowledge: `posse config set knowledge <id> --file <f> --source user`.
+- A verified fact is knowledge: `posse config set knowledge <id> --file <f> --source user`. Add `--when "<condition>"` to a fact that applies only to some work, so it loads on demand.
 
 When the output has `shorten` steps, the note is saved but its layer is full: follow them at once.
