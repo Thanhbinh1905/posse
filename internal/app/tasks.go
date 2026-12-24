@@ -380,14 +380,23 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	}
 	worktreeLabel := task.PaneLabel
 	kind := taskKind(cfg, task)
+	var submoduleWarnings []any
 	err := s.runActionStep(ctx.Context, db, intent, "sandbox.acquire", func() error {
 		var acquireErr error
-		if project.HasMembers() {
-			task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
-		} else {
-			task.WorktreePath, acquireErr = acquireSandbox(ctx.Context, db, project, task, home, cfg.Pool.Clean, cfg.Pool.Setup)
+		task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
+		if acquireErr != nil {
+			return acquireErr
 		}
-		return acquireErr
+		for _, member := range members {
+			missing, err := missingSubmodules(ctx.Context, filepath.Join(task.WorktreePath, member.Path), false)
+			if err != nil {
+				return err
+			}
+			for _, name := range missing {
+				submoduleWarnings = append(submoduleWarnings, "submodule "+filepath.Join(member.Path, name)+" is not checked out in the Sandbox; check that this account can access its repository")
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return s.failLaunchStep(ctx.Context, db, home, project, task, intent, members, requeue, err)
@@ -502,6 +511,9 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		return err
 	}
 	launchContents := workerProtocol(home, project, task, brief, scratchPath, plan.Execution.RootContext, members) + selectedInputProtocol(taskHome, plan.Inputs) + roleSkillProtocol(&plan, task) + workspaceProtocol(project, members, plan.Execution.RootContext) + workerWaitRules(kindConfig) + "\n\n" + brief.Body + "\n"
+	for _, warning := range submoduleWarnings {
+		launchContents += fmt.Sprintf("\nWarning: %s.\n", warning)
+	}
 	launchContents = appendPreferenceInstructions(launchContents, "worker", planPreferences(&plan))
 	launchContents = appendKnowledgeInstructions(launchContents, project, planKnowledge(&plan))
 	if err := s.runActionStep(ctx.Context, db, intent, "launch.write", func() error { return writeFile(launchPath, []byte(launchContents)) }); err != nil {
@@ -577,7 +589,7 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		{Key: "help", Value: []any{"Run `posse status " + taskIDString(sequence) + "` to inspect the Worker"}},
 	}
 	result = append(result, launchIdentityFields(resolution, cfg.Kinds)...)
-	result = append(result, startPlanFields(cfg, project, brief, plan)...)
+	result = append(result, startPlanFields(cfg, project, brief, plan, submoduleWarnings...)...)
 	if report {
 		return ctx.Print(result)
 	}

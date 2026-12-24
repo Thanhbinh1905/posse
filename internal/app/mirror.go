@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
-	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/prepare"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -192,79 +191,3 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   esac
 done
 `
-
-func acquireSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, home, _ string, setup []string) (string, error) {
-	mirror, err := ensureRepositoryMirror(ctx, home, project, projectRepoTarget(project), taskTargetBranch(project, task))
-	if err != nil {
-		return "", err
-	}
-	lock, err := acquireFileLock(ctx, mirror+".lock")
-	if err != nil {
-		return "", err
-	}
-	defer lock.Close()
-	path := filepath.Join(home, "tasks", project.Name, taskIDString(task.Seq), project.Name)
-	if err := db.SetTaskWorktree(ctx, task.ID, path); err != nil {
-		return path, err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return path, err
-	}
-	args := []string{"worktree", "add"}
-	if defaultBranchUnborn(ctx, projectRepoTarget(project)) {
-		args = append(args, "--orphan", "-b", task.Branch, path)
-	} else {
-		baseRef := task.BaseRef
-		if baseRef == project.DefaultBranch || baseRef == "refs/heads/"+project.DefaultBranch {
-			local, err := gitOutput(ctx, project.Root, "rev-parse", "refs/heads/"+project.DefaultBranch)
-			if err != nil {
-				return path, err
-			}
-			if _, err := gitFetch(ctx, mirror, project.Root, local); err != nil {
-				return path, err
-			}
-			baseRef = "refs/remotes/origin/" + project.DefaultBranch
-			if _, err := gitOutput(ctx, mirror, "merge-base", "--is-ancestor", baseRef, local); err == nil {
-				baseRef = local
-			}
-			if _, err := gitOutput(ctx, mirror, "update-ref", "refs/heads/"+project.DefaultBranch, baseRef); err != nil {
-				return path, err
-			}
-		}
-		if _, err := gitOutput(ctx, mirror, "cat-file", "-e", baseRef+"^{commit}"); err != nil {
-			if _, err := gitFetch(ctx, mirror, project.Root, baseRef); err != nil {
-				return path, err
-			}
-			baseRef, err = gitOutput(ctx, project.Root, "rev-parse", baseRef)
-			if err != nil {
-				return path, err
-			}
-		}
-		base, err := taskCheckoutBase(ctx, mirror, task, "", baseRef)
-		if err != nil {
-			return path, err
-		}
-		args = append(args, "-b", task.Branch, path, base)
-	}
-	_ = lock.Close()
-	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
-		if _, err := gitOutput(ctx, path, "checkout", task.Branch); err != nil {
-			return path, err
-		}
-	} else if _, err := gitOutput(ctx, mirror, args...); err != nil {
-		return path, err
-	}
-	if hasSubmodules, err := worktreeHasSubmodules(ctx, path); err != nil {
-		return path, err
-	} else if hasSubmodules {
-		if _, err := commandStdoutArgsWithEnv(ctx, path, []string{"PATH=" + gitSubmodulePath()}, "git", "-C", path, "submodule", "update", "--init", "--recursive"); err != nil {
-			return path, err
-		}
-	}
-	for _, command := range setup {
-		if output, err := commandOutputArgs(ctx, path, "/bin/sh", "-c", command); err != nil {
-			return path, cli.Fail("sandbox_setup_failed", fmt.Sprintf("setup %q failed: %s", command, truncate(strings.TrimSpace(output), 1200)), "Fix the setup command, then retry the Task")
-		}
-	}
-	return path, nil
-}

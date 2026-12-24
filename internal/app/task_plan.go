@@ -361,9 +361,9 @@ func pinsBase(cfg config.Config, brief dispatch.Brief, repo string, defaultBranc
 	return !hasLandedPrerequisite(brief.After) && (explicit || baseFromTarget(cfg, brief, repo, defaultBranch))
 }
 
-func startPlanFields(cfg config.Config, project store.Project, brief dispatch.Brief, plan store.Plan) axi.Object {
+func startPlanFields(cfg config.Config, project store.Project, brief dispatch.Brief, plan store.Plan, warnings ...any) axi.Object {
 	var fields axi.Object
-	warnings := briefSkillWarnings(cfg, brief.Type, brief.Title+"\n"+brief.Body)
+	warnings = append(warnings, briefSkillWarnings(cfg, brief.Type, brief.Title+"\n"+brief.Body)...)
 	if brief.Type == "change" {
 		branches, branchWarnings := startBranchPlan(project, plan)
 		fields = append(fields, axi.Field{Key: "branches", Value: branches})
