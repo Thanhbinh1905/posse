@@ -12,20 +12,22 @@ import (
 
 // deleteMergedRemoteBranch removes from origin the Task branch and the head
 // branch of its merged PR, which differs under Greenhouse delivery. Each delete
-// is leased to a tip that is the merged head or part of it. kept names each
-// branch that stays and why.
+// is leased to a tip that is the merged head or part of it. kept says why each
+// branch stays or why cleanup did not finish.
 func deleteMergedRemoteBranch(ctx context.Context, project store.Project, task store.Task, cfg config.Config, headSHA string) (removed bool, kept []string) {
 	if task.Branch == "" || task.PRURL == "" || headSHA == "" {
 		return false, nil
 	}
-	fail := func(err error) (bool, []string) { return false, []string{task.Branch + ": " + err.Error()} }
+	fail := func(err error) (bool, []string) {
+		return false, []string{"cleanup of the branches of " + task.PRURL + " did not finish: " + err.Error()}
+	}
 	forge, err := forgeForRepository(ctx, project.Root, cfg, "")
 	if err != nil {
 		return fail(fmt.Errorf("resolve forge: %w", err))
 	}
 	state, head, prBranch, err := readRemotePRHead(ctx, forge, task.PRURL)
 	if err != nil {
-		return fail(fmt.Errorf("read %s: %w", task.PRURL, err))
+		return fail(fmt.Errorf("read the pull request: %w", err))
 	}
 	heads, err := gitOutput(ctx, project.Root, "ls-remote", "--heads", "origin", "refs/heads/"+prBranch, "refs/heads/"+task.Branch)
 	if err != nil {
@@ -35,7 +37,7 @@ func deleteMergedRemoteBranch(ctx context.Context, project store.Project, task s
 		return false, nil
 	}
 	if state != "MERGED" || head != headSHA {
-		return fail(fmt.Errorf("%s is %s at %s, not merged at %s", task.PRURL, state, head, headSHA))
+		return fail(fmt.Errorf("the pull request is %s at %s, not merged at %s", state, head, headSHA))
 	}
 	remoteHead, err := gitOutput(ctx, project.Root, "ls-remote", "--symref", "origin", "HEAD")
 	if err != nil {

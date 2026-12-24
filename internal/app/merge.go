@@ -1091,7 +1091,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	if len(result.RemoteBranchErrors) > 0 {
 		// Teardown by the daemon has no output, so the Lead reads the cause here.
-		summary := taskIDString(task.Seq) + " merged, but origin keeps a branch. " + strings.Join(result.RemoteBranchErrors, "; ")
+		summary := taskIDString(task.Seq) + " merged, but branch cleanup on origin is incomplete. " + strings.Join(result.RemoteBranchErrors, "; ")
 		if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_stuck", Summary: summary, DataJSON: `{"posture":"remote_branch_kept"}`, CreatedAt: currentTime()}, "remote_branch_kept"); err != nil {
 			return result, err
 		}
