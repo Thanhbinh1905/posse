@@ -699,7 +699,7 @@ Each slice is one Worker and one PR against `main`. Line figures are production 
 - Done when the Lead file has 1,000 words or fewer and the Lead E2E runs a Task from Brief to merge with it.
 
 **W5.6 Architecture doc as the record.** Depends on W5.5. Removes 0 Go lines.
-- Move `docs/adr/*` to `docs/adr/archive/`, link this document from `README.md`, and update the `CONTEXT.md` terms Pool, Watch, Signal, Notice, Teardown, Review Loop, Merge Queue and Steward.
+- Retire the superseded ADR records, link this document from `README.md`, and update the `CONTEXT.md` terms Pool, Watch, Signal, Notice, Teardown, Review Loop, Merge Queue and Steward.
 - Done when no live doc names a removed command or config key.
 
 ### Cutover

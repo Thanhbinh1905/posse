@@ -78,7 +78,6 @@ Posse does not restore a branch that an earlier cleanup removed. When a discard 
 
 - [Architecture and decisions](docs/rebuild/architecture.md)
 - [Recommended skills](docs/skills.md)
-- [Archived decisions and specification](docs/adr/archive/)
 - [GitHub Releases](https://github.com/Thanhbinh1905/posse/releases)
 
 ## Acknowledgements
