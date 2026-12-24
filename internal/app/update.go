@@ -69,27 +69,30 @@ func (s *Service) releaseEndpoint() string {
 	}
 	return releaseAPI
 }
-func (s *Service) fetchRelease(ctx context.Context, tag string) (githubRelease, error) {
-	endpoint := s.releaseEndpoint() + "/latest"
-	if tag != "" {
-		endpoint = s.releaseEndpoint() + "/tags/" + tag
-	}
+func (s *Service) getGitHub(ctx context.Context, endpoint, what string, target any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return githubRelease{}, err
+		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "posse-update")
 	resp, err := s.releaseClient().Do(req)
 	if err != nil {
-		return githubRelease{}, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return githubRelease{}, fmt.Errorf("GitHub release: HTTP %d", resp.StatusCode)
+		return fmt.Errorf("%s: HTTP %d", what, resp.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(target)
+}
+func (s *Service) fetchRelease(ctx context.Context, tag string) (githubRelease, error) {
+	endpoint := s.releaseEndpoint() + "/latest"
+	if tag != "" {
+		endpoint = s.releaseEndpoint() + "/tags/" + tag
 	}
 	var release githubRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
+	if err := s.getGitHub(ctx, endpoint, "GitHub release", &release); err != nil {
 		return release, err
 	}
 	if !releaseVersion.MatchString(release.Tag) || tag != "" && tag != release.Tag {
@@ -109,22 +112,8 @@ func (s *Service) releaseIncludesBuild(ctx context.Context, tag string) (bool, e
 		return false, fmt.Errorf("dev build commit is unavailable")
 	}
 	endpoint := strings.TrimSuffix(s.releaseEndpoint(), "/releases") + "/compare/" + s.BuildRevision + "..." + tag
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "posse-update")
-	resp, err := s.releaseClient().Do(req)
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("GitHub commit comparison: HTTP %d", resp.StatusCode)
-	}
 	var comparison githubCommitComparison
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&comparison); err != nil {
+	if err := s.getGitHub(ctx, endpoint, "GitHub commit comparison", &comparison); err != nil {
 		return false, err
 	}
 	return comparison.Status == "identical" || comparison.Status == "ahead", nil
@@ -256,6 +245,9 @@ func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) erro
 	}
 	if db != nil {
 		defer db.Close()
+		if version, err := db.SchemaVersion(ctx); err == nil && store.PreBaseline(version) {
+			return schemaFailure(&store.LegacySchemaError{Version: version}, home)
+		}
 		if _, err := s.taskByPane(ctx, db, paneID); err == nil {
 			return cli.Fail("update_failed", "a Worker pane cannot install a Posse update", updateInstallHelp)
 		} else if !store.IsNotFound(err) {
@@ -616,20 +608,20 @@ func (s *Service) updatePreflight(ctx *axi.Context, args []string) error {
 	if s.workerCaller(ctx.Context, home) {
 		return cli.Fail("lead_only", "a Worker cannot update its home")
 	}
-	var repair *updateConfigRepair
-	if err := config.ValidateAll(home); err != nil {
-		var ok bool
-		repair, ok = configRepairForError(err)
-		if !ok {
-			return configError(err)
-		}
+	version, err := store.SchemaVersionAt(ctx.Context, filepath.Join(home, "posse.db"))
+	if err == nil && store.PreBaseline(version) {
+		err = &store.LegacySchemaError{Version: version}
 	}
-	return printUpdateConfigRepair(ctx, repair)
-}
-
-func printUpdateConfigRepair(ctx *axi.Context, repair *updateConfigRepair) error {
-	if repair == nil {
+	if err != nil {
+		return schemaFailure(err, home)
+	}
+	err = config.ValidateAll(home)
+	if err == nil {
 		return nil
+	}
+	repair, ok := configRepairForError(err)
+	if !ok {
+		return configError(err)
 	}
 	return ctx.Print(axi.Object{{Key: "config_repair", Value: repair}, {Key: "help", Value: repair.Help}})
 }

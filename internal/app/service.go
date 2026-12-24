@@ -168,7 +168,7 @@ func (s *Service) commands() *axi.Command {
 			}},
 		}},
 		{Name: "update", HumanOutput: true, Usage: "$ update [--check] [--version vX.Y.Z] [--force] | update --integrations [--check | --uninstall]", Summary: "Check or install a verified GitHub release, or refresh hooks and skills with --integrations.", Handler: s.update},
-		{Name: "_update-preflight", Hidden: true, Handler: s.updatePreflight},
+		{Name: "_update-preflight", Hidden: true, MachineJSONCompatibility: true, Handler: s.updatePreflight},
 		{Name: "_home", Summary: "Print or save the posse data folder for install.sh.", Hidden: true, Handler: s.homeCommand},
 		{Name: "_watch-pass", Summary: "Ask the Posse daemon for one Watch pass and wait for it to finish.", Hidden: true, Handler: s.watchPass},
 		{Name: "_event", Summary: "Receive a harness or Herdr event."},
@@ -278,7 +278,7 @@ func (s *Service) openDB() (*store.DB, string, error) {
 	if err != nil && db != nil {
 		_ = db.Close()
 	}
-	return db, home, schemaFailure(err)
+	return db, home, schemaFailure(err, home)
 }
 
 // may change the Posse home only through its database. Such a command skips

@@ -391,6 +391,9 @@ func (s *Service) upProject(ctx context.Context, home, dir string) (project stor
 	if _, err := db.ExecContext(ctx, `PRAGMA busy_timeout=200`); err != nil {
 		return project, recorded, false, err
 	}
+	if version, err := db.SchemaVersion(ctx); err == nil && store.PreBaseline(version) {
+		return project, recorded, false, schemaFailure(&store.LegacySchemaError{Version: version}, home)
+	}
 	if _, err := db.Projects(ctx); err != nil {
 		if pathWithin(filepath.Join(resolvedPath(home), "tasks"), resolvedPath(dir)) {
 			err = cli.Fail("lead_only", "posse up cannot run inside a Worker Sandbox", "Run `posse up` in the Project folder")
@@ -409,7 +412,7 @@ func (s *Service) upProject(ctx context.Context, home, dir string) (project stor
 func (s *Service) registerProject(ctx context.Context, home string, detected detectedProject) error {
 	db, err := store.OpenWithBusyTimeout(home, 200*time.Millisecond)
 	if err != nil {
-		return schemaFailure(err)
+		return schemaFailure(err, home)
 	}
 	defer db.Close()
 	_, err = registerDetected(ctx, db, detected)
