@@ -469,7 +469,15 @@ func flushDeferredProjectObservation(ctx context.Context) {
 }
 
 func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, project store.Project, options projectPreparationOptions) (config.Config, error) {
-	if _, err := os.Stat(project.Root); err != nil {
+	// A parked Project stays listed with its reason when its folder is gone.
+	if _, err := os.Stat(project.Root); err != nil && !project.IsParked() {
+		if options.watchObservation && s.Herdr != nil && os.IsNotExist(err) {
+			// Reconcile first, or a closed Worker pane would stay "working".
+			_, _ = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now())
+			if parked, err := db.ParkProjectIfIdle(ctx, project, time.Now(), 0, true); parked || err != nil {
+				return config.Config{}, err
+			}
+		}
 		_ = db.UpdateProjectStatus(ctx, project.ID, "missing")
 		if !options.watchObservation {
 			_ = s.regenerateProjects(ctx, db)
@@ -554,7 +562,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 						if err != nil {
 							return cfg, err
 						}
-						parked, err := parkProjectIfIdle(ctx, db, observed, time.Now())
+						parked, err := db.ParkProjectIfIdle(ctx, observed, time.Now(), projectParkGrace, false)
 						if err != nil {
 							return cfg, err
 						}

@@ -17,6 +17,7 @@ type watchPassState struct {
 	nextIdlePass    time.Time
 	promptedThrough int64
 	startResumed    bool
+	wakeFailure     string
 	running         sync.Mutex
 }
 
@@ -42,31 +43,31 @@ func (s *Service) watchProjectPass(ctx *axi.Context, db *store.DB, project store
 	if observed, readErr := db.ProjectByID(ctx.Context, project.ID); readErr == nil && observed.IsParked() {
 		return false, nil
 	}
-	if err != nil && !isHerdrUnavailable(err) {
-		fmt.Fprintf(ctx.ErrOut, "Watch reconciliation failed for %s: %v\n", project.Name, err)
-		recordWatchFailure(ctx, db, project.ID, state.lastFailures, "reconcile", err)
-	} else if err == nil {
-		if recoveryErr := recordWatchRecovery(ctx.Context, db, project.ID, "reconcile"); recoveryErr != nil {
-			fmt.Fprintf(ctx.ErrOut, "Watch reconciliation recovery could not be recorded for %s: %v\n", project.Name, recoveryErr)
-		} else {
-			delete(state.lastFailures, "reconcile")
-		}
+	if err == nil || !isHerdrUnavailable(err) {
+		settleWatchPhase(ctx, db, fresh, state, "reconcile", err)
 	}
 	err = s.maintainProjectWatch(ctx.Context, db, fresh)
 	if ctx.Context.Err() != nil {
 		return true, ctx.Context.Err()
 	}
-	if err != nil {
-		fmt.Fprintf(ctx.ErrOut, "Watch maintenance failed for %s: %v\n", project.Name, err)
-		recordWatchFailure(ctx, db, project.ID, state.lastFailures, "maintenance", err)
-	} else {
-		if recoveryErr := recordWatchRecovery(ctx.Context, db, project.ID, "maintenance"); recoveryErr != nil {
-			fmt.Fprintf(ctx.ErrOut, "Watch maintenance recovery could not be recorded for %s: %v\n", project.Name, recoveryErr)
-		} else {
-			delete(state.lastFailures, "maintenance")
-		}
-	}
+	settleWatchPhase(ctx, db, fresh, state, "maintenance", err)
 	return true, nil
+}
+
+// settleWatchPhase records the outcome of one phase of a pass and logs a
+// failure only when it differs from the previous pass's.
+func settleWatchPhase(ctx *axi.Context, db *store.DB, project store.Project, state *watchPassState, phase string, err error) {
+	if err != nil {
+		previous := state.lastFailures[phase]
+		recordWatchFailure(ctx, db, project.ID, state.lastFailures, phase, err)
+		if previous == "" || previous != state.lastFailures[phase] {
+			fmt.Fprintf(ctx.ErrOut, "Watch %s failed for %s: %v\n", phase, project.Name, err)
+		}
+	} else if recoveryErr := recordWatchRecovery(ctx.Context, db, project.ID, phase); recoveryErr != nil {
+		fmt.Fprintf(ctx.ErrOut, "Watch %s recovery could not be recorded for %s: %v\n", phase, project.Name, recoveryErr)
+	} else {
+		delete(state.lastFailures, phase)
+	}
 }
 
 // projectUp reports whether the daemon serves project.
