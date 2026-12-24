@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
@@ -107,43 +108,25 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	path := config.ConfigPath(home, projectName)
-	original, originalMode, originalExists, err := configSnapshot(path)
-	if err != nil {
-		return err
-	}
-	value, updated, err := config.SetFileContents(path, key, parsed.Positionals[1], projectName != "")
+	value, updated, err := config.SetFileContents(config.ConfigPath(home, projectName), key, parsed.Positionals[1], projectName != "")
 	if err != nil {
 		return configError(err)
 	}
-	if err := validateConfigContents(home, projectName, updated); err != nil {
-		return configError(err)
-	}
-	if err := atomicfile.Write(path, updated, originalMode); err != nil {
-		return err
-	}
-	if delivery, ok := value.(string); ok && projectName != "" {
-		if err := requireDeliverySetting(ctx.Context, db, home, project, key, delivery); err != nil {
-			if rollbackErr := restoreConfigFile(path, original, originalExists, originalMode); rollbackErr != nil {
-				return errors.Join(err, fmt.Errorf("restore previous config: %w", rollbackErr))
+	if err := s.writeConfig(ctx.Context, db, home, projectName, updated, func() error {
+		if delivery, ok := value.(string); ok && projectName != "" {
+			if err := requireDeliverySetting(ctx.Context, db, home, project, key, delivery); err != nil {
+				return err
 			}
-			return err
 		}
-	}
-	if approvalProjectID != 0 {
-		if err := db.RecordConfigApproval(ctx.Context, approvalProjectID, key, "set", parsed.Positionals[1], parsed.Flags["user-approved"]); err != nil {
-			if rollbackErr := restoreConfigFile(path, original, originalExists, originalMode); rollbackErr != nil {
-				return errors.Join(err, fmt.Errorf("restore previous config: %w", rollbackErr))
-			}
-			return err
+		if approvalProjectID != 0 {
+			return db.RecordConfigApproval(ctx.Context, approvalProjectID, key, "set", parsed.Positionals[1], parsed.Flags["user-approved"])
 		}
-	}
-	if err := s.regenerateProjects(ctx.Context, db); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
 	result := axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "setting", Value: key}, {Key: "value", Value: value}}
-	result = append(result, axi.Field{Key: "help", Value: []any{"Run `posse config show --effective` to inspect merged settings"}})
-	return ctx.Print(result)
+	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse config show --effective` to inspect merged settings"}}))
 }
 
 func (s *Service) configUnset(ctx *axi.Context, args []string) error {
@@ -170,30 +153,16 @@ func (s *Service) configUnset(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	path := config.ConfigPath(home, projectName)
-	original, originalMode, originalExists, err := configSnapshot(path)
+	updated, err := config.UnsetFile(config.ConfigPath(home, projectName), key, projectName != "")
 	if err != nil {
-		return err
-	}
-	priorIssues := config.ValidationIssues(home, projectName)
-	if err := config.UnsetFile(path, key, projectName != ""); err != nil {
 		return configError(err)
 	}
-	if err := s.validateConfigEdit(home, projectName, priorIssues); err != nil {
-		if rollbackErr := restoreConfigFile(path, original, originalExists, originalMode); rollbackErr != nil {
-			return errors.Join(configError(err), fmt.Errorf("restore previous config: %w", rollbackErr))
+	if err := s.writeConfig(ctx.Context, db, home, projectName, updated, func() error {
+		if approvalProjectID != 0 {
+			return db.RecordConfigApproval(ctx.Context, approvalProjectID, key, "unset", "", parsed.Flags["user-approved"])
 		}
-		return configError(err)
-	}
-	if approvalProjectID != 0 {
-		if err := db.RecordConfigApproval(ctx.Context, approvalProjectID, key, "unset", "", parsed.Flags["user-approved"]); err != nil {
-			if rollbackErr := restoreConfigFile(path, original, originalExists, originalMode); rollbackErr != nil {
-				return errors.Join(err, fmt.Errorf("restore previous config: %w", rollbackErr))
-			}
-			return err
-		}
-	}
-	if err := s.regenerateProjects(ctx.Context, db); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
 	return ctx.Print(axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "unset", Value: key}, {Key: "help", Value: []any{"Run `posse config show --effective` to inspect merged settings"}}})
@@ -227,72 +196,100 @@ func (s *Service) requireUserApproval(ctx context.Context, db *store.DB, key, pr
 	return actor.projectID, nil
 }
 
-func (s *Service) validateConfigEdit(home, projectName string, priorIssues []error) error {
-	previous := make(map[string]struct{}, len(priorIssues))
-	for _, issue := range priorIssues {
-		previous[issue.Error()] = struct{}{}
+func (s *Service) writeConfig(ctx context.Context, db *store.DB, home, projectName string, updated []byte, record func() error) error {
+	path := config.ConfigPath(home, projectName)
+	original, mode, existed, err := configSnapshot(path)
+	if err != nil {
+		return err
 	}
-	for _, issue := range config.ValidationIssues(home, projectName) {
-		if _, alreadyPresent := previous[issue.Error()]; !alreadyPresent {
-			return issue
+	if updated != nil {
+		if err := validateConfigContents(ctx, db, home, projectName, updated); err != nil {
+			return configError(err)
+		}
+		if err := atomicfile.Write(path, updated, mode); err != nil {
+			return err
 		}
 	}
-	return nil
+	if err := record(); err != nil {
+		if rollbackErr := restoreConfigFile(path, original, existed, mode); rollbackErr != nil {
+			err = errors.Join(err, fmt.Errorf("restore previous config: %w", rollbackErr))
+		}
+		return err
+	}
+	return s.regenerateProjects(ctx, db)
 }
 
-func validateConfigContents(home, projectName string, updated []byte) error {
+func validateConfigContents(ctx context.Context, db *store.DB, home, projectName string, updated []byte) error {
+	scopes := []string{projectName}
+	if projectName == "" {
+		projects, err := db.Projects(ctx)
+		if err != nil {
+			return err
+		}
+		for _, project := range projects {
+			scopes = append(scopes, project.Name)
+		}
+	}
 	stagingHome, err := os.MkdirTemp("", "posse-config-validate-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(stagingHome)
-	copyConfig := func(project string) error {
-		source := config.ConfigPath(home, project)
-		contents, err := os.ReadFile(source)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		target := config.ConfigPath(stagingHome, project)
+	stage := func(scope string, contents []byte) error {
+		target := config.ConfigPath(stagingHome, scope)
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return err
 		}
 		return os.WriteFile(target, contents, 0o600)
 	}
-	if projectName != "" {
-		if err := copyConfig(""); err != nil {
+	for _, scope := range append([]string{""}, scopes...) {
+		contents, err := os.ReadFile(config.ConfigPath(home, scope))
+		if err == nil {
+			err = stage(scope, contents)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	if err := copyConfig(projectName); err != nil {
-		return err
-	}
-	priorIssues := config.ValidationIssues(stagingHome, projectName)
-	target := config.ConfigPath(stagingHome, projectName)
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(target, updated, 0o600); err != nil {
-		return err
-	}
-	previous := make(map[string]struct{}, len(priorIssues))
-	for _, issue := range priorIssues {
-		previous[issue.Error()] = struct{}{}
-	}
-	for _, issue := range config.ValidationIssues(stagingHome, projectName) {
-		if _, alreadyPresent := previous[issue.Error()]; alreadyPresent {
-			continue
+	previous := map[string]bool{}
+	for _, scope := range scopes {
+		for _, issue := range config.ValidationIssues(stagingHome, scope) {
+			previous[scope+issue.Error()] = true
 		}
-		if invalid, ok := errors.AsType[*config.InvalidError](issue); ok {
-			copy := *invalid
-			copy.File = config.ConfigPath(home, projectName)
-			return &copy
-		}
-		return issue
 	}
-	return nil
+	if err := stage(projectName, updated); err != nil {
+		return err
+	}
+	var own error
+	var ownKeys, broken []string
+	for _, scope := range scopes {
+		values, _, _ := config.ReadFile(config.ConfigPath(stagingHome, scope))
+		for _, issue := range config.ValidationIssues(stagingHome, scope) {
+			if previous[scope+issue.Error()] {
+				continue
+			}
+			invalid, ok := errors.AsType[*config.InvalidError](issue)
+			if !ok {
+				return issue
+			}
+			key := strings.TrimPrefix(invalid.Error(), invalid.File+": ")
+			path := strings.FieldsFunc(key, func(r rune) bool { return strings.ContainsRune(".[:", r) })
+			entries, nested := values[path[0]].(map[string]any)
+			if scope == projectName {
+				ownKeys = append(ownKeys, key)
+				if own == nil {
+					invalid.File = home + strings.TrimPrefix(invalid.File, stagingHome)
+					own = invalid
+				}
+			} else if !slices.Contains(ownKeys, key) || values[path[0]] != nil && (!nested || entries[path[1]] != nil) && invalid.File != config.ConfigPath(stagingHome, "") {
+				broken = append(broken, "Project "+scope+": "+key)
+			}
+		}
+	}
+	if broken != nil {
+		return cli.Fail("config_invalid", "not saved: "+strings.Join(append(ownKeys, broken...), "; "), "Change those keys first (add `--project <name>` for a Project), then repeat this command")
+	}
+	return own
 }
 
 func (s *Service) configCallerRole(ctx context.Context, db *store.DB) string {

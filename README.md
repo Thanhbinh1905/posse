@@ -46,6 +46,8 @@ It checks your settings, knowledge notes, preferences and the disk space Posse u
 
 Each Project has its Lead in its own Herdr workspace, and each Worker gets a separate workspace listed under the Lead's. To work on another Project, create another workspace, not another tab or pane.
 
+Projects share the global config. `posse config set` and `posse config unset` refuse a global change that would make a Project's config invalid, and name each Project and key to change first.
+
 ## Task types and delivery
 
 Task types are `change`, `research`, and `review`.
