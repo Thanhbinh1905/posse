@@ -29,7 +29,7 @@ review   = ["posse-technical-writing", "posse-unslop"]
 research = ["posse-research", "posse-technical-writing", "posse-unslop"]
 ```
 
-Each entry is a bundled skill name or an absolute or `~/` path to a directory holding `SKILL.md`. A bad entry fails config load with an error naming it and the file that holds it. A Project list replaces the global list for that role. A Task's skills are frozen when it starts, so edits affect new Tasks and Leads only. `posse start` warns for each bundled skill the Brief names that the Task's role does not load. The Lead prompt routes the User's words only to the Intake skills the Lead loads. Edit the block to remove skills or add your own.
+Each entry is a bundled skill name or an absolute or `~/` path to a directory holding `SKILL.md`. An entry that does not resolve is skipped with a warning naming it and the file that holds it; `posse config set` rejects a new one. A Project list replaces the global list for that role. A Task's skills are frozen when it starts, so edits affect new Tasks and Leads only. `posse start` warns for each bundled skill the Brief names that the Task's role does not load. The Lead prompt routes the User's words only to the Intake skills the Lead loads. Edit the block to remove skills or add your own.
 
 | Key | Loaded into | Purpose |
 |---|---|---|
