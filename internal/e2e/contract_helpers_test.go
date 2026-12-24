@@ -54,7 +54,7 @@ set -eu
 herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state idle >/dev/null
 while IFS= read -r line; do
   herdr pane report-agent "$HERDR_PANE_ID" --source posse.fake --agent claude --state working >/dev/null
-  env > "$POSSE_TEST_ROOT/env-$HERDR_PANE_ID.pending"
+  line=$line env > "$POSSE_TEST_ROOT/env-$HERDR_PANE_ID.pending"
   mv "$POSSE_TEST_ROOT/env-$HERDR_PANE_ID.pending" "$POSSE_TEST_ROOT/env-$HERDR_PANE_ID"
 done
 `
