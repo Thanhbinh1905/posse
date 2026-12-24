@@ -119,7 +119,7 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	help := "The answer is recorded"
 	switch {
 	case decision.Kind == "question":
-		help = "The answer is queued to " + taskIDString(task.Seq)
+		help = "The answer is queued to " + taskIDString(task.Seq) + " like a `posse send`; it waits while that Worker's pane is focused or blocked, or its harness takes no input mid-turn"
 	case decision.Kind == "merge" && answer == "approve":
 		help = "Run `posse merge " + taskIDString(task.Seq) + " --execute`; the approval covers these heads and targets only"
 	case decision.Kind == "discard" && answer == "approve":

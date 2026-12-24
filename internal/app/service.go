@@ -518,9 +518,6 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 					runErr = observeLeadAgent(ctx, db, project, result.Snapshot)
 				}
 			}
-			if runErr == nil && options.watchObservation && !project.IsDown() {
-				runErr = s.raisePostureNotices(ctx, db, project, cfg)
-			}
 			if runErr != nil {
 				if store.IsOnlyBusy(runErr) {
 					if options.watchObservation {
@@ -534,13 +531,12 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 				skipped = runErr
 			} else {
 				herdrReady = true
+				// A failed step must not silence the Notices, which follow delivery so none reports a message this pass delivers.
+				count, passErr := 0, error(nil)
 				if options.watchObservation {
-					count, err := s.refillQueuedTasks(ctx, db, project, cfg, true)
+					count, passErr = s.refillQueuedTasks(ctx, db, project, cfg, true)
 					if options.admitted != nil {
-						*options.admitted = err == nil || count > 0
-					}
-					if err != nil {
-						return cfg, err
+						*options.admitted = passErr == nil || count > 0
 					}
 				}
 				fresh, err := db.ProjectByID(ctx, project.ID)
@@ -549,14 +545,18 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 				}
 				s.relabelProjectTabs(ctx, db, fresh)
 				if options.deliverMessages {
-					if err := s.deliverQueuedMessagesWithConfig(ctx, db, fresh, result.Snapshot, cfg); err != nil && !isHerdrUnavailable(err) {
-						return cfg, herdrError(err)
-					}
+					passErr = errors.Join(passErr, s.deliverQueuedMessagesWithConfig(ctx, db, fresh, result.Snapshot, cfg))
 				}
 				if options.watchObservation {
-					if err := s.reopenDoneWorkers(ctx, db, home, fresh, cfg); err != nil && !isHerdrUnavailable(err) {
-						return cfg, herdrError(err)
+					passErr = errors.Join(passErr, s.reopenDoneWorkers(ctx, db, home, fresh, cfg))
+					if !fresh.IsDown() {
+						passErr = errors.Join(passErr, s.raisePostureNotices(ctx, db, fresh, cfg))
 					}
+				}
+				if passErr != nil && !isHerdrUnavailable(passErr) {
+					return cfg, herdrError(passErr)
+				}
+				if options.watchObservation {
 					lead, found := findAppPane(result.Snapshot.Panes, fresh.LeadPaneID, fresh.LeadLabel)
 					if !found || lead.Agent == "" {
 						observed, err := db.ProjectByID(ctx, project.ID)

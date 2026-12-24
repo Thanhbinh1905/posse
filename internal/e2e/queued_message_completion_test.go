@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +117,55 @@ func TestMissingWorkerPaneRaisesOneQueuedMessageNotice(t *testing.T) {
 		t.Fatalf("queued message Notice = %q, %v", summary, err)
 	}
 	t.Logf("queued message Notice: %s", summary)
+}
+
+func TestAnswerReachesWorkingWorkerAndDeliveredMessageIsNotStuck(t *testing.T) {
+	t.Parallel()
+	f := newContractFixture(t, "local")
+	stopBackgroundWatch(t, f.prLifecycleFixture)
+	f.ok(t, f.repo, f.env, "config", "set", "stall_after", "4s")
+	task := f.start(t, "t1", "change", "")
+	report := func(state string) {
+		t.Helper()
+		cmd := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "claude", "--state", state)
+		cmd.Env = f.env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("report %s: %v\n%s", state, err, out)
+		}
+	}
+	status := func(like string) (got string) {
+		t.Helper()
+		f.withDB(t, func(db *store.DB, _ store.Project) {
+			if err := db.QueryRowContext(context.Background(), `SELECT status FROM messages WHERE body LIKE ?`, like).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return got
+	}
+	report("working")
+	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "Which file?")
+	report("working")
+	f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(f.pendingDecision(t, "question").ID, 10), "answer.txt")
+	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	if got := status("Answer to your question%"); got != "delivered" {
+		t.Errorf("answer to a working Worker is %q after a pass, want delivered", got)
+	}
+	f.withDB(t, func(db *store.DB, project store.Project) {
+		if _, err := db.ExecContext(context.Background(), `INSERT INTO messages(task_id,body,created_at,status,wait_for_idle) SELECT id,'Overdue',?,'queued',1 FROM tasks WHERE project_id=? AND seq=1`, time.Now().Add(-time.Minute).UnixMilli(), project.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	report("idle")
+	runWatchPass(t, f.binary, f.repo, f.leadEnv)
+	f.withDB(t, func(db *store.DB, _ store.Project) {
+		var notices int
+		if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE json_extract(data_json,'$.posture')='message_delivery'`).Scan(&notices); err != nil {
+			t.Fatal(err)
+		}
+		if got := status("Overdue"); got != "delivered" || notices != 0 {
+			t.Errorf("overdue message is %q with %d task_stuck Notices, want delivered with none", got, notices)
+		}
+	})
 }
 
 func findPane(snapshot herdr.Snapshot, paneID, marker string) (herdr.Pane, bool) {
