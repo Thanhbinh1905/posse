@@ -35,6 +35,7 @@ type taskMember struct {
 	Path         string // relative to the Project root and to the Sandbox
 	MergeMode    string
 	BaseRef      string
+	BaseCommit   string
 	TargetBranch string
 }
 
@@ -125,8 +126,7 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 		if brief.Type == "change" {
 			baseBranch, baseSelected := branchSelection(brief.Base, brief.BaseByRepo, repo.Name)
 			if baseSelected {
-				member.BaseRef, err = selectedBranchRef(ctx, member.Root, baseBranch, "base")
-				if err != nil {
+				if err := member.selectBase(ctx, db, project, baseBranch); err != nil {
 					return nil, "", err
 				}
 			}
@@ -189,8 +189,7 @@ func (s *Service) planRepositoryTaskMember(ctx context.Context, db *store.DB, pr
 	}
 	if brief.Type == "change" {
 		if brief.Base != "" {
-			member.BaseRef, err = selectedBranchRef(ctx, member.Root, brief.Base, "base")
-			if err != nil {
+			if err := member.selectBase(ctx, db, project, brief.Base); err != nil {
 				return nil, "", err
 			}
 		} else {
@@ -401,7 +400,9 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 	if err != nil {
 		return "", err
 	}
-	if defaultBranchUnborn(ctx, member.repoTarget) {
+	if strings.HasPrefix(member.BaseRef, "posse/t") {
+		member.Root = mirror
+	} else if defaultBranchUnborn(ctx, member.repoTarget) {
 		_, err = gitOutput(ctx, mirror, "worktree", "add", "--orphan", "-b", task.Branch, path)
 		return member.BaseRef, err
 	}
@@ -427,14 +428,7 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 	if _, err := gitOutput(ctx, mirror, "worktree", "add", "-b", task.Branch, path, base); err != nil {
 		return "", err
 	}
-	if has, err := worktreeHasSubmodules(ctx, path); err != nil {
-		return "", err
-	} else if has {
-		if _, err := commandStdoutArgsWithEnv(ctx, path, []string{"PATH=" + gitSubmodulePath()}, "git", "-C", path, "submodule", "update", "--init", "--recursive"); err != nil {
-			return "", err
-		}
-	}
-	return base, nil
+	return base, updateSubmodules(ctx, path)
 }
 
 // workspaceSandboxTargets lists every member, including missing ones, so stale

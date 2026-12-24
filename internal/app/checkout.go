@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -32,36 +34,52 @@ func projectRepoTarget(project store.Project) repoTarget {
 func gitSubmodulePath() string {
 	paths := filepath.SplitList(os.Getenv("PATH"))
 	for _, standard := range []string{"/usr/local/bin", "/usr/bin", "/bin"} {
-		if info, err := os.Stat(standard); err == nil && info.IsDir() {
-			found := false
-			for _, path := range paths {
-				if path == standard {
-					found = true
-					break
-				}
-			}
-			if !found {
-				paths = append(paths, standard)
-			}
+		if info, err := os.Stat(standard); err == nil && info.IsDir() && !slices.Contains(paths, standard) {
+			paths = append(paths, standard)
 		}
 	}
 	return strings.Join(paths, string(os.PathListSeparator))
 }
 
-func worktreeHasSubmodules(ctx context.Context, path string) (bool, error) {
-	if _, err := os.Stat(filepath.Join(path, ".gitmodules")); err == nil {
-		return true, nil
-	} else if !os.IsNotExist(err) {
-		return false, err
-	}
+// updateSubmodules updates one submodule at a time, because Git aborts a joint
+// update at the first failed clone and leaves the others half checked out.
+func updateSubmodules(ctx context.Context, path string) error {
+	_, err := missingSubmodules(ctx, path, true)
+	return err
+}
+
+func missingSubmodules(ctx context.Context, path string, update bool) ([]string, error) {
 	entries, err := gitOutputRaw(ctx, path, "ls-files", "--stage", "-z")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	var missing []string
 	for _, entry := range strings.Split(entries, "\x00") {
-		if strings.HasPrefix(entry, "160000 ") {
-			return true, nil
+		_, name, _ := strings.Cut(entry, "\t")
+		if !strings.HasPrefix(entry, "160000 ") {
+			continue
+		}
+		var updateErr error
+		if update {
+			_, updateErr = commandStdoutArgsWithEnv(ctx, path, []string{"PATH=" + gitSubmodulePath()}, "git", "submodule", "update", "--init", "--force", "--", name)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if _, err := os.Stat(filepath.Join(path, name, ".git")); os.IsNotExist(err) {
+			missing = append(missing, name)
+			continue
+		}
+		if updateErr != nil {
+			return nil, cli.Fail("sandbox_setup_failed", "cannot check out submodule "+filepath.Join(path, name)+": "+updateErr.Error(), "Fix the submodule or its recorded commit, then retry the Task")
+		}
+		nested, err := missingSubmodules(ctx, filepath.Join(path, name), update)
+		if err != nil {
+			return nil, err
+		}
+		for _, child := range nested {
+			missing = append(missing, filepath.Join(name, child))
 		}
 	}
-	return false, nil
+	return missing, nil
 }

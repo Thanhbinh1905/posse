@@ -235,6 +235,25 @@ finally:
 	}
 }
 
+func TestContractBriefBaseNamesOpenTask(t *testing.T) {
+	f := newContractFixture(t, "local")
+	base := f.start(t, "t1", "change", "")
+	head := f.commit(t, base, "base.txt")
+	brief := filepath.Join(f.root, "stacked.md")
+	contractWrite(t, brief, "---\ntype: change\ntitle: Stacked\ndone_when: stacked\nbase: t1\n---\nStack.\n", 0600)
+	if out, err := f.command(t, f.repo, f.leadEnv, "start", "--brief", brief, "--profile", "author"); err == nil || !strings.Contains(out, "base Task t1 has no declared head") {
+		t.Fatalf("base without a declared head: err=%v\n%s", err, out)
+	}
+	f.done(t, base)
+	f.commit(t, base, "undeclared.txt")
+	for index, name := range []string{"t1", "posse/t1"} {
+		task := f.start(t, []string{"t2", "t3"}[index], "change", "base: "+name+"\n")
+		if got := f.head(t, task.Worktree, "HEAD"); got != head {
+			t.Fatalf("base: %s started at %s, want the declared head %s", name, got, head)
+		}
+	}
+}
+
 func TestContractWorkspaceLocalMergeLeavesUnchangedMemberUntouched(t *testing.T) {
 	t.Parallel()
 	fixture, client := newPRLifecycleInfrastructure(t, false, false, true, "")
@@ -298,6 +317,13 @@ done
 	gitTest(t, fixture.env, shopWorktree, "commit", "-m", "Change shop member")
 	f.ok(t, task.Worktree, workerEnv, "signal", "done", "Changed shop only")
 	f.idle(t, task)
+	contractWrite(t, brief, "---\ntype: change\ntitle: Stacked\ndone_when: stacked\nrepos: [shop, api]\nbase: {shop: t1}\n---\nStack on one member.\n", 0600)
+	f.ok(t, workspaceRoot, fixture.leadEnv, "start", "--brief", brief, "--name", "stacked", "--profile", "author")
+	var stacked contractTask
+	contractDecode(t, f.ok(t, workspaceRoot, fixture.leadEnv, "status", "t2", "--full"), &stacked)
+	if got, want := f.head(t, filepath.Join(stacked.Worktree, "shop"), "HEAD"), f.head(t, shopWorktree, "HEAD"); got != want {
+		t.Fatalf("stacked member started at %s, want t1 head %s", got, want)
+	}
 	f.ok(t, workspaceRoot, fixture.leadEnv, "merge", "t1")
 	f.ok(t, workspaceRoot, fixture.leadEnv, "merge", "t1", "--execute", "--user-approved", "Merge the changed workspace member")
 	f.state(t, "t1", "merged")

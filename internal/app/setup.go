@@ -214,7 +214,7 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 	if _, statErr := os.Stat(filepath.Join(home, "posse.db")); statErr == nil {
 		db, openErr := store.Open(home)
 		if openErr != nil {
-			return run, schemaFailure(openErr)
+			return run, schemaFailure(openErr, home)
 		}
 		s.startDaemonAfterSetup(ctx, db)
 	}

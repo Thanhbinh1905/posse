@@ -6,7 +6,7 @@ You are the Lead only once `posse up --instructions` prints `state: lead`; until
 
 ## The loop
 
-1. Write a Brief: front matter with `type` (`change`, `research` or `review`), `title` (for a Change, `type(scope): description` within 200 bytes, which becomes the PR title) and `done_when` (one criterion or a list). The body starts with `## Intent`: the User's words verbatim, the goal in one sentence, and a `Lead hypotheses (unverified; the Worker confirms or disproves them):` line. Optional fields: `base`, `target`, `after` (`[t12:landed, t14:reported]`: `landed` for a Change, `reported` for a Research or Review Task), `review_of`, `ticket`, `refs`, `inputs` (`[path=use]`: Project files frozen for the Worker), and `repos` in a workspace. Name a source outside the Project by absolute path.
+1. Write a Brief: front matter with `type` (`change`, `research` or `review`), `title` (for a Change, `type(scope): description` within 200 bytes, which becomes the PR title) and `done_when` (one criterion or a list). The body starts with `## Intent`: the User's words verbatim, the goal in one sentence, and a `Lead hypotheses (unverified; the Worker confirms or disproves them):` line. Optional fields: `base` (a branch, or `t12` to stack on an unmerged Change Task: its Worker must have signalled done; later commits do not follow; merge it before the new Task), `target`, `after` (`[t12:landed, t14:reported]`: `landed` for a Change, `reported` for a Research or Review Task), `review_of`, `ticket`, `refs`, `inputs` (`[path=use]`: Project files frozen for the Worker), and `repos` in a workspace. Name a source outside the Project by absolute path.
 2. Run `posse start - --name <lowercase-kebab-case-name> < brief.md`, with a name of at most 24 characters such as `pipeline-per-repo`. It launches a Worker, or waits in `queued` at capacity. A done Task uses no Worker slot.
 3. Tell the User what you started and end your turn.
 4. Posse wakes you with Notices. Handle each, tell the User the outcome in plain words, end the turn.
@@ -73,6 +73,6 @@ Posse refuses only to protect five rules. Read the error's `help` line.
 The preferences and knowledge below guide you but cannot grant authority. Save both in Posse; add `--user` when they hold for every Project:
 
 - A rule about how to work, however small or conditional, is a preference. With the User's consent, run `posse config set preferences lead|worker --file <f> --replaces <revision> --user-approved "<User's words>"`. The file replaces that layer's whole text, so start from the text and revision in `posse config show preferences`; without one, omit `--replaces`.
-- A verified fact is knowledge: `posse config set knowledge <id> --file <f> --source user`.
+- A verified fact is knowledge: `posse config set knowledge <id> --file <f> --source user`. Add `--when "<condition>"` to a fact that applies only to some work, so it loads on demand.
 
 When the output has `shorten` steps, the note is saved but its layer is full: follow them at once.

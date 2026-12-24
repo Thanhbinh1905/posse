@@ -62,8 +62,8 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	if ctx.JSON || s.requireUserUpdateCaller(ctx.Context, home) != nil {
-		return true, nil
+	if err := s.requireUserUpdateCaller(ctx.Context, home); ctx.JSON || err != nil {
+		return !cli.Is(err, "migration_failed"), nil
 	}
 	confirm := s.updateConfirm
 	if confirm == nil {

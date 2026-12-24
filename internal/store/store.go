@@ -245,7 +245,7 @@ func openPool(path string, busyTimeout time.Duration) (*DB, error) {
 }
 
 // LegacySchemaError is a database written by a release before the baseline
-// migration. This binary refuses to open it and directs the User to the archive rollback.
+// migration. This binary refuses to open it.
 type LegacySchemaError struct{ Version int64 }
 
 func (e *LegacySchemaError) Error() string {

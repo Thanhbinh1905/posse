@@ -77,14 +77,8 @@ func resetWorktree(ctx context.Context, path string, target repoTarget, clean st
 	if _, err := gitOutput(ctx, path, "reset", "--hard", ref); err != nil {
 		return &sandboxResetError{step: "reset tracked files", err: err}
 	}
-	hasSubmodules, err := worktreeHasSubmodules(ctx, path)
-	if err != nil {
-		return &sandboxResetError{step: "check for submodules", err: err}
-	}
-	if hasSubmodules {
-		if _, err := commandStdoutArgsWithEnv(ctx, path, []string{"PATH=" + gitSubmodulePath()}, "git", "-C", path, "submodule", "update", "--init", "--recursive", "--force"); err != nil {
-			return &sandboxResetError{step: "update submodules", err: fmt.Errorf("git submodule update --init --recursive --force: %w", err)}
-		}
+	if err := updateSubmodules(ctx, path); err != nil {
+		return &sandboxResetError{step: "update submodules", err: err}
 	}
 	if err := cleanWorktree(ctx, path, clean); err != nil {
 		return &sandboxResetError{step: "clean untracked files", err: err}
