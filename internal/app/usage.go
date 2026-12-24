@@ -318,13 +318,15 @@ func (s *Service) changedLines(ctx context.Context, members []mergeMember) map[s
 		}
 		before := merged + "^1"
 		if gitAncestor(ctx, path, merged, member.head) {
-			// A fast-forward made no commit, so only the reflog has the old target.
-			target, _ := sandboxTargetRef(ctx, root, taskTargetBranch(member.project, member.task))
-			reflog, _ := gitOutput(ctx, root, "log", "--walk-reflogs", "--format=%H", target)
+			// A fast-forward made no commit. Only a local target has a reflog that
+			// is sure to show the target before the merge.
 			before = member.head
-			for _, before = range strings.Fields(reflog) {
-				if !gitAncestor(ctx, root, member.head, before) {
-					break
+			if member.task.MergeMode == "local" {
+				reflog, _ := gitOutput(ctx, root, "log", "--walk-reflogs", "--format=%H", "refs/heads/"+taskTargetBranch(member.project, member.task))
+				for _, before = range strings.Fields(reflog) {
+					if !gitAncestor(ctx, root, member.head, before) {
+						break
+					}
 				}
 			}
 		}
