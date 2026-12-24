@@ -9,7 +9,7 @@ This skill has a Lead part and a Worker part. Run `posse status --context` to fi
 
 ## Lead
 
-1. **Keep small questions.** When known evidence or a few reads settle the question, answer it yourself, labelling each claim seen, inferred or guess. Leave a proposal, comparison, diagnosis, web search or wider look to Workers, and do not research it first.
+1. **Keep small questions.** When the question asks for a fact that known evidence or a few reads settle, answer it yourself, labelling each claim seen, inferred or guess. Leave a proposal, comparison, diagnosis, web search, wider look or analysis of files the User hands over to Workers, however few the files, and do not open them first.
    Done when the answer is given, or the question goes to Workers.
 2. **Split by source or angle.** Give each direction its own kind of primary source (code and history, official docs, specs or standards, issues and PRs, papers) or its own angle, and the question it answers. The question sets the number. Only for a big design choice, let two Workers answer the same question separately, then start a Research Task that challenges both answers.
    Done when every part of the question has one owner.

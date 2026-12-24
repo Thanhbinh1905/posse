@@ -199,7 +199,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 				return cli.Fail("brief_invalid", "the reviewed Task has no branch to inspect")
 			}
 			if !reviewed.Done() {
-				return cli.Fail("brief_invalid", fmt.Sprintf("Change Task %s is %s; a Review Task targets a completed Change revision", taskIDString(reviewed.Seq), reviewed.State), "Wait until the Change Task is done, then dispatch the Review")
+				return cli.Fail("brief_invalid", fmt.Sprintf("Change Task %s is %s; a Review Task targets a completed Change revision", taskIDString(reviewed.Seq), reviewed.State), "Wait until the Change Task is done, then dispatch the Review; for an early check without a verdict, read its Sandbox or start a Research Task on a copy of it")
 			}
 			reviewTargets, err = changeCandidateTargets(ctx.Context, db, project, reviewed)
 			if err != nil {
