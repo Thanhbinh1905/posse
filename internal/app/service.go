@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -531,12 +532,11 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 				skipped = runErr
 			} else {
 				herdrReady = true
-				// A failed step must not silence the Notices, which follow delivery so none reports a message this pass delivers.
-				count, passErr := 0, error(nil)
+				count, failures := 0, make([]error, 1)
 				if options.watchObservation {
-					count, passErr = s.refillQueuedTasks(ctx, db, project, cfg, true)
+					count, failures[0] = s.refillQueuedTasks(ctx, db, project, cfg, true)
 					if options.admitted != nil {
-						*options.admitted = passErr == nil || count > 0
+						*options.admitted = failures[0] == nil || count > 0
 					}
 				}
 				fresh, err := db.ProjectByID(ctx, project.ID)
@@ -545,16 +545,16 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 				}
 				s.relabelProjectTabs(ctx, db, fresh)
 				if options.deliverMessages {
-					passErr = errors.Join(passErr, s.deliverQueuedMessagesWithConfig(ctx, db, fresh, result.Snapshot, cfg))
+					failures = append(failures, s.deliverQueuedMessagesWithConfig(ctx, db, fresh, result.Snapshot, cfg))
 				}
 				if options.watchObservation {
-					passErr = errors.Join(passErr, s.reopenDoneWorkers(ctx, db, home, fresh, cfg))
+					failures = append(failures, s.reopenDoneWorkers(ctx, db, home, fresh, cfg))
 					if !fresh.IsDown() {
-						passErr = errors.Join(passErr, s.raisePostureNotices(ctx, db, fresh, cfg))
+						failures = append(failures, s.raisePostureNotices(ctx, db, fresh, cfg))
 					}
 				}
-				if passErr != nil && !isHerdrUnavailable(passErr) {
-					return cfg, herdrError(passErr)
+				if err := errors.Join(slices.DeleteFunc(failures, isHerdrUnavailable)...); err != nil {
+					return cfg, herdrError(err)
 				}
 				if options.watchObservation {
 					lead, found := findAppPane(result.Snapshot.Panes, fresh.LeadPaneID, fresh.LeadLabel)
