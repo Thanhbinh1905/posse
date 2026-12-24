@@ -10,7 +10,7 @@ The name stands for Personal Orchestrated Supervised Separated Executors. Posse 
 
 A Change Task goes from your request to Merge like this:
 
-![Posse change flow: You describe the outcome, the Lead briefs Workers, Workers report back, review and CI check the result, then a PR is merged.](docs/posse-flow.png)
+![Posse change flow: You -> Lead -> Workers -> Review + CI -> PR -> Merge, with Workers reporting back to the Lead.](docs/posse-flow.jpg)
 
 ## Install
 
