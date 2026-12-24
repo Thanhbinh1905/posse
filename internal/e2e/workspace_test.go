@@ -121,7 +121,7 @@ case "$PWD/" in
             printf 'node_modules/\n' > .gitignore
             printf '{"packageManager":"pnpm@10.34.10"}\n' > package.json
             printf 'store-dir=../.pnpm-store\n' > .npmrc
-            pnpm install --offline --ignore-scripts
+            XDG_CACHE_HOME="$POSSE_TEST_ROOT/cache" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --offline --ignore-scripts
             git add package.json pnpm-lock.yaml .npmrc .gitignore
             git commit -qm 'Install member dependencies'
           ) >> "$POSSE_E2E_WORKER_LOG" 2>&1 || exit 1

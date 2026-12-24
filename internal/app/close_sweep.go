@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -238,7 +239,7 @@ func sharedCacheDirectory(home, name string) (string, error) {
 	return filepath.EvalSymlinks(path)
 }
 
-// trimSharedCaches deletes the oldest files of each cache under <home>/cache
+// trimSharedCaches evicts the oldest entries of each cache under <home>/cache
 // until it fits its cap, at most once per cacheTrimInterval.
 func trimSharedCaches(home string, now time.Time) error {
 	root := filepath.Join(home, "cache")
@@ -257,24 +258,25 @@ func trimSharedCaches(home string, now time.Time) error {
 		if !entry.IsDir() {
 			continue
 		}
-		limit := int64(harnessCacheCap)
+		limit, whole := int64(harnessCacheCap), true
 		if entry.Name() == filepath.Base(workerGoBuildCachePath(home)) {
-			limit = goBuildCacheCap
+			limit, whole = goBuildCacheCap, false
 		}
-		if err := trimCache(filepath.Join(root, entry.Name()), limit, now); err != nil {
+		if err := trimCache(filepath.Join(root, entry.Name()), limit, whole, now); err != nil {
 			return err
 		}
 	}
 	return os.WriteFile(marker, nil, 0o600)
 }
 
-func trimCache(root string, limit int64, now time.Time) error {
-	type cacheFile struct {
-		path     string
+// trimCache evicts single files, or whole top-level directories: a package
+// manager never repairs an install that lost some of its files.
+func trimCache(root string, limit int64, whole bool, now time.Time) error {
+	type cacheEntry struct {
 		size     int64
 		modified time.Time
 	}
-	var files []cacheFile
+	entries := map[string]cacheEntry{}
 	var total int64
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -283,29 +285,41 @@ func trimCache(root string, limit int64, now time.Time) error {
 			}
 			return err
 		}
-		if !entry.Type().IsRegular() {
+		if path == root || !whole && !entry.Type().IsRegular() {
 			return nil
 		}
 		info, err := entry.Info()
 		if err != nil {
 			return nil
 		}
-		files = append(files, cacheFile{path, info.Size(), info.ModTime()})
-		total += info.Size()
+		if whole {
+			first, _, _ := strings.Cut(path[len(root)+1:], "/")
+			path = filepath.Join(root, first)
+		}
+		unit := entries[path]
+		if entry.Type().IsRegular() {
+			unit.size += info.Size()
+			total += info.Size()
+		}
+		// Extracted files keep their archive's dates; their directories do not.
+		if info.ModTime().After(unit.modified) {
+			unit.modified = info.ModTime()
+		}
+		entries[path] = unit
 		return nil
 	})
 	if err != nil || total <= limit {
 		return err
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].modified.Before(files[j].modified) })
-	for _, file := range files {
-		if total <= limit || now.Sub(file.modified) < cacheMinAge {
+	oldest := slices.SortedFunc(maps.Keys(entries), func(a, b string) int { return entries[a].modified.Compare(entries[b].modified) })
+	for _, path := range oldest {
+		if total <= limit || now.Sub(entries[path].modified) < cacheMinAge {
 			break
 		}
-		if err := os.Remove(file.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
-		total -= file.size
+		total -= entries[path].size
 	}
 	return nil
 }
