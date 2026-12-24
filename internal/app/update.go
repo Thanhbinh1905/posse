@@ -3,6 +3,7 @@ package app
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -64,32 +65,32 @@ func (s *Service) releaseClient() *http.Client {
 	return &http.Client{Timeout: 8 * time.Second}
 }
 func (s *Service) releaseEndpoint() string {
-	if s.updateURL != "" {
-		return s.updateURL
+	return cmp.Or(s.updateURL, releaseAPI)
+}
+func (s *Service) getGitHub(ctx context.Context, endpoint, what string, target any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
 	}
-	return releaseAPI
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "posse-update")
+	resp, err := s.releaseClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: HTTP %d", what, resp.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(target)
 }
 func (s *Service) fetchRelease(ctx context.Context, tag string) (githubRelease, error) {
 	endpoint := s.releaseEndpoint() + "/latest"
 	if tag != "" {
 		endpoint = s.releaseEndpoint() + "/tags/" + tag
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return githubRelease{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "posse-update")
-	resp, err := s.releaseClient().Do(req)
-	if err != nil {
-		return githubRelease{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return githubRelease{}, fmt.Errorf("GitHub release: HTTP %d", resp.StatusCode)
-	}
 	var release githubRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
+	if err := s.getGitHub(ctx, endpoint, "GitHub release", &release); err != nil {
 		return release, err
 	}
 	if !releaseVersion.MatchString(release.Tag) || tag != "" && tag != release.Tag {
@@ -109,22 +110,8 @@ func (s *Service) releaseIncludesBuild(ctx context.Context, tag string) (bool, e
 		return false, fmt.Errorf("dev build commit is unavailable")
 	}
 	endpoint := strings.TrimSuffix(s.releaseEndpoint(), "/releases") + "/compare/" + s.BuildRevision + "..." + tag
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "posse-update")
-	resp, err := s.releaseClient().Do(req)
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("GitHub commit comparison: HTTP %d", resp.StatusCode)
-	}
 	var comparison githubCommitComparison
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&comparison); err != nil {
+	if err := s.getGitHub(ctx, endpoint, "GitHub commit comparison", &comparison); err != nil {
 		return false, err
 	}
 	return comparison.Status == "identical" || comparison.Status == "ahead", nil
@@ -237,8 +224,8 @@ func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) erro
 	if os.Getenv(workerHomeEnv) != "" || s.workerCaller(ctx, home) {
 		return cli.Fail("lead_only", "a Worker cannot update its own posse home")
 	}
-	if s.herdrContext == nil || !s.herdrContext() {
-		return nil
+	if err := refusePreBaseline(ctx, home); err != nil || s.herdrContext == nil || !s.herdrContext() {
+		return err
 	}
 	inheritedPane := os.Getenv("HERDR_PANE_ID")
 	if inheritedPane == "" {
@@ -616,20 +603,16 @@ func (s *Service) updatePreflight(ctx *axi.Context, args []string) error {
 	if s.workerCaller(ctx.Context, home) {
 		return cli.Fail("lead_only", "a Worker cannot update its home")
 	}
-	var repair *updateConfigRepair
-	if err := config.ValidateAll(home); err != nil {
-		var ok bool
-		repair, ok = configRepairForError(err)
-		if !ok {
-			return configError(err)
-		}
+	if err := refusePreBaseline(ctx.Context, home); err != nil {
+		return err
 	}
-	return printUpdateConfigRepair(ctx, repair)
-}
-
-func printUpdateConfigRepair(ctx *axi.Context, repair *updateConfigRepair) error {
-	if repair == nil {
+	err = config.ValidateAll(home)
+	if err == nil {
 		return nil
+	}
+	repair, ok := configRepairForError(err)
+	if !ok {
+		return configError(err)
 	}
 	return ctx.Print(axi.Object{{Key: "config_repair", Value: repair}, {Key: "help", Value: repair.Help}})
 }
