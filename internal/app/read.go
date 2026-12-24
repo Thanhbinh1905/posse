@@ -778,6 +778,13 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	if err := taskSkillUseView(ctx.Context, db, home, project, task, view); err != nil {
 		return err
 	}
+	usage, err := db.TaskUsage(ctx.Context, task.ID)
+	if err != nil {
+		return err
+	}
+	for kind, rows := range usage {
+		view[kind] = rows
+	}
 	issues, refs, err := taskIssueReferences(home, project, task)
 	if err != nil {
 		return err

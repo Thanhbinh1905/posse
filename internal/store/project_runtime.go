@@ -3,6 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 type LeadAgent struct {
@@ -44,8 +47,15 @@ func (db *DB) ObserveProjectLeadAgent(ctx context.Context, project Project, lead
 		return nil
 	}
 	return db.withBusyTimeout(ctx, reconcileWriteBusyTimeoutMillis, func(conn *sql.Conn) error {
-		_, err := conn.ExecContext(ctx, `UPDATE projects SET lead_session=CASE WHEN ?2<>'' OR ?1<>lead_harness THEN ?2 ELSE lead_session END,lead_harness=?1
+		result, err := conn.ExecContext(ctx, `UPDATE projects SET lead_session=CASE WHEN ?2<>'' OR ?1<>lead_harness THEN ?2 ELSE lead_session END,lead_harness=?1
  WHERE id=?3 AND lead_pane_id=?4 AND lead_launches=?5 AND (lead_harness<>?1 OR (?2<>'' AND lead_session<>?2))`, lead.Kind, lead.Session, project.ID, project.LeadPaneID, project.LeadLaunches)
+		if err != nil || lead.Session == "" {
+			return err
+		}
+		if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+			return err
+		}
+		_, err = conn.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,data_json) VALUES(?,'posse','lead_session',?,json_object('session_id',?))`, time.Now().UnixMilli(), project.ID, strings.TrimSuffix(filepath.Base(lead.Session), ".jsonl"))
 		return err
 	})
 }

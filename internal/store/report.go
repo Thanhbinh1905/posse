@@ -47,7 +47,7 @@ func (db *DB) DeleteExpiredTaskData(ctx context.Context, projectID, before int64
 	if _, err := db.ExecContext(ctx, `DELETE FROM task_files WHERE `+expired, projectID, before); err != nil {
 		return err
 	}
-	_, err := db.ExecContext(ctx, `DELETE FROM events WHERE `+expired+` AND kind NOT IN ('done','ask','fail','skill','review_started')`, projectID, before)
+	_, err := db.ExecContext(ctx, `DELETE FROM events WHERE `+expired+` AND kind NOT IN ('done','ask','fail','skill','review_started','usage','greenhouse_usage','changed_lines')`, projectID, before)
 	return err
 }
 

@@ -45,24 +45,8 @@ SELECT id, kind AS verb, CAST(COALESCE(json_extract(data_json, '$.note'), '') AS
        CAST(json_remove(data_json, '$.note') AS TEXT) AS data_json, received_at AS at FROM events
 WHERE task_id = ? AND kind IN ('done', 'ask', 'fail') ORDER BY id DESC LIMIT ?;
 
--- name: Notices :many
-SELECT id, project_id, COALESCE(task_id, 0) AS task_id, kind, summary, data_json,
-    created_at, COALESCE(delivered_at, 0) AS delivered_at, COALESCE(acked_at, 0) AS acked_at
-FROM inbox WHERE project_id = ? ORDER BY id;
-
--- name: OpenNotices :many
-SELECT id, project_id, COALESCE(task_id, 0) AS task_id, kind, summary, data_json,
-    created_at, COALESCE(delivered_at, 0) AS delivered_at, COALESCE(acked_at, 0) AS acked_at
-FROM inbox WHERE project_id = ? AND acked_at IS NULL ORDER BY id;
-
 -- name: OpenNoticeCount :one
 SELECT COUNT(*) FROM inbox WHERE project_id = ? AND acked_at IS NULL;
-
--- name: Task :one
-SELECT * FROM tasks
-WHERE project_id = sqlc.arg(project_id) AND (
-    CAST('t' || seq AS TEXT) = CAST(sqlc.arg(identifier) AS TEXT)
-);
 
 -- name: TaskByID :one
 SELECT * FROM tasks
@@ -77,10 +61,6 @@ SELECT t.worktree_path FROM tasks t JOIN projects p ON p.id = t.project_id
 WHERE t.state != 'closed' AND t.worktree_path != '' AND t.worktree_path != p.root
 ORDER BY t.id DESC;
 
--- name: TaskByWorktree :one
-SELECT * FROM tasks
-WHERE worktree_path = ? AND state != 'closed' ORDER BY id DESC LIMIT 1;
-
 -- name: Tasks :many
 SELECT * FROM tasks INDEXED BY tasks_project_state_idx
 WHERE tasks.project_id = ? AND (sqlc.arg(include_finished) OR (tasks.state <> 'closed' AND NOT (EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state='merged') AND NOT EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state NOT IN ('merged','unchanged'))) AND NOT (tasks.type <> 'change' AND COALESCE((
@@ -91,29 +71,6 @@ WHERE tasks.project_id = ? AND (sqlc.arg(include_finished) OR (tasks.state <> 'c
 
 -- name: OpenTasks :many
 SELECT * FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id = ? AND state <> 'closed' ORDER BY seq;
-
--- name: TasksWithPaneLabels :many
-SELECT id, project_id, seq, type, title, short_name, state, worktree_path, pane_id, pane_label, agent_session_kind
-FROM tasks INDEXED BY tasks_project_pane_label_idx
-WHERE project_id = ? AND pane_label IN (SELECT value FROM json_each(sqlc.arg(labels_json))) ORDER BY seq;
-
--- name: OpenTaskSummaries :many
-SELECT id, project_id, seq, title, short_name, state
-FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state <> 'closed' ORDER BY seq;
-
--- name: SpawningLaunchTasks :many
-SELECT t.id, t.project_id, t.seq, t.state, t.profile, t.harness, t.model, t.skills_json, t.dispatch_rule, t.pane_id, t.pane_label, t.plan_revision
-FROM tasks t INDEXED BY tasks_project_state_idx WHERE t.project_id=? AND t.state='active' AND t.pane_id<>''
-  AND EXISTS(SELECT 1 FROM events d WHERE d.task_id=t.id AND d.kind='launch_deferred'
-    AND d.received_at >= COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
-    AND NOT EXISTS(SELECT 1 FROM events w WHERE w.task_id=t.id AND w.kind IN ('worked','turn_start','tool_call','skill') AND w.id > d.id))
-ORDER BY t.seq;
-
--- name: MergedTaskCandidates :many
-SELECT id, project_id, seq, title, state
-FROM tasks INDEXED BY tasks_project_state_idx WHERE project_id=? AND state='active'
-AND EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state='merged')
-AND NOT EXISTS (SELECT 1 FROM task_members r WHERE r.task_id=tasks.id AND r.state NOT IN ('merged','unchanged')) ORDER BY seq;
 
 -- name: QueuedMessageTaskIDs :many
 SELECT t.id FROM tasks t JOIN messages m ON m.task_id=t.id

@@ -1822,29 +1822,30 @@ func (db *DB) OpenNoticeCount(ctx context.Context, projectID int64) (int64, erro
 }
 
 func (db *DB) Notices(ctx context.Context, projectID int64, openOnly bool) ([]Notice, error) {
-	notices := make([]Notice, 0)
+	filter := ""
 	if openOnly {
-		rows, err := db.queries.OpenNotices(ctx, projectID)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			notices = append(notices, noticeFromDB(row.ID, row.ProjectID, row.TaskID, row.Kind, row.Summary, row.DataJson, row.CreatedAt, row.DeliveredAt, row.AckedAt))
-		}
-	} else {
-		rows, err := db.queries.Notices(ctx, projectID)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			notices = append(notices, noticeFromDB(row.ID, row.ProjectID, row.TaskID, row.Kind, row.Summary, row.DataJson, row.CreatedAt, row.DeliveredAt, row.AckedAt))
-		}
+		filter = ` AND acked_at IS NULL`
 	}
-	return notices, nil
+	rows, err := db.QueryContext(ctx, `SELECT id,project_id,COALESCE(task_id,0),kind,summary,data_json,created_at,COALESCE(delivered_at,0),COALESCE(acked_at,0) FROM inbox WHERE project_id=?`+filter+` ORDER BY id`, projectID)
+	return collect(rows, err, func(n *Notice) []any {
+		return []any{&n.ID, &n.ProjectID, &n.TaskID, &n.Kind, &n.Summary, &n.DataJSON, &n.CreatedAt, &n.DeliveredAt, &n.AckedAt}
+	})
 }
 
-func noticeFromDB(id, projectID, taskID int64, kind, summary, dataJSON string, createdAt, deliveredAt, ackedAt int64) Notice {
-	return Notice{ID: id, ProjectID: projectID, TaskID: taskID, Kind: kind, Summary: summary, DataJSON: dataJSON, CreatedAt: createdAt, DeliveredAt: deliveredAt, AckedAt: ackedAt}
+func collect[T any](rows *sql.Rows, err error, fields func(*T) []any) ([]T, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := make([]T, 0)
+	for rows.Next() {
+		var value T
+		if err := rows.Scan(fields(&value)...); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
 }
 
 // An interrupted redirect that never reached submission is withdrawn, not
@@ -1915,7 +1916,7 @@ type AmbiguousTaskName struct {
 func (e *AmbiguousTaskName) Error() string { return fmt.Sprintf("Task name %q is ambiguous", e.Name) }
 
 func (db *DB) Task(ctx context.Context, projectID int64, identifier string) (Task, error) {
-	row, err := db.queries.Task(ctx, dbgen.TaskParams{ProjectID: projectID, Identifier: identifier})
+	task, err := db.taskWhere(ctx, `project_id=? AND 't'||seq=?`, projectID, identifier)
 	if errors.Is(err, sql.ErrNoRows) {
 		rows, lookupErr := db.QueryContext(ctx, `SELECT seq FROM tasks WHERE project_id=? AND (short_name=? OR (short_name='' AND title=?)) ORDER BY seq`, projectID, identifier, identifier)
 		if lookupErr != nil {
@@ -1940,7 +1941,15 @@ func (db *DB) Task(ctx context.Context, projectID int64, identifier string) (Tas
 			return db.Task(ctx, projectID, ids[0])
 		}
 	}
-	return db.taskWithFacts(ctx, row, err)
+	return task, err
+}
+
+func (db *DB) taskWhere(ctx context.Context, filter string, args ...any) (Task, error) {
+	var projectID, id int64
+	if err := db.QueryRowContext(ctx, `SELECT project_id,id FROM tasks WHERE `+filter, args...).Scan(&projectID, &id); err != nil {
+		return Task{}, err
+	}
+	return db.TaskByID(ctx, projectID, id)
 }
 
 func (db *DB) TaskByID(ctx context.Context, projectID, id int64) (Task, error) {
@@ -1965,8 +1974,7 @@ func (db *DB) SandboxPaths(ctx context.Context) ([]string, error) {
 }
 
 func (db *DB) TaskByWorktree(ctx context.Context, path string) (Task, error) {
-	row, err := db.queries.TaskByWorktree(ctx, path)
-	return db.taskWithFacts(ctx, row, err)
+	return db.taskWhere(ctx, `worktree_path=? AND state!='closed' ORDER BY id DESC LIMIT 1`, path)
 }
 
 func (db *DB) taskWithFacts(ctx context.Context, row dbgen.Task, err error) (Task, error) {
@@ -2155,56 +2163,42 @@ func (db *DB) TasksWithPaneLabels(ctx context.Context, projectID int64, labels [
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.queries.TasksWithPaneLabels(ctx, dbgen.TasksWithPaneLabelsParams{ProjectID: projectID, LabelsJson: string(encoded)})
-	if err != nil {
-		return nil, err
-	}
-	tasks := make([]Task, 0, len(rows))
-	for _, row := range rows {
-		tasks = append(tasks, Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Type: row.Type, Title: row.Title, ShortName: row.ShortName, State: State(row.State), WorktreePath: row.WorktreePath, PaneID: row.PaneID, PaneLabel: row.PaneLabel, AgentSessionKind: row.AgentSessionKind})
-	}
-	return tasks, nil
+	rows, err := db.QueryContext(ctx, `SELECT id,project_id,seq,type,title,short_name,state,worktree_path,pane_id,pane_label,agent_session_kind
+ FROM tasks INDEXED BY tasks_project_pane_label_idx WHERE project_id=? AND pane_label IN (SELECT value FROM json_each(?)) ORDER BY seq`, projectID, string(encoded))
+	return collect(rows, err, func(t *Task) []any {
+		return []any{&t.ID, &t.ProjectID, &t.Seq, &t.Type, &t.Title, &t.ShortName, &t.State, &t.WorktreePath, &t.PaneID, &t.PaneLabel, &t.AgentSessionKind}
+	})
 }
 
 func (db *DB) SpawningLaunchTasks(ctx context.Context, projectID int64) ([]Task, error) {
-	rows, err := db.queries.SpawningLaunchTasks(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
-	tasks := make([]Task, 0, len(rows))
-	for _, row := range rows {
-		task := Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), State: State(row.State), Profile: row.Profile, Harness: row.Harness, Model: row.Model, SkillsJSON: row.SkillsJson, DispatchRule: row.DispatchRule, PaneID: row.PaneID, PaneLabel: row.PaneLabel, PlanRevision: int(row.PlanRevision)}
-		task.db = db
-		tasks = append(tasks, task)
-	}
-	return tasks, nil
+	rows, err := db.QueryContext(ctx, `SELECT id,project_id,seq,state,profile,harness,model,skills_json,dispatch_rule,pane_id,pane_label,plan_revision
+ FROM tasks t INDEXED BY tasks_project_state_idx WHERE project_id=? AND state='active' AND pane_id<>''
+ AND EXISTS(SELECT 1 FROM events d WHERE d.task_id=t.id AND d.kind='launch_deferred'
+ AND d.received_at>=COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
+ AND NOT EXISTS(SELECT 1 FROM events w WHERE w.task_id=t.id AND w.kind IN ('worked','turn_start','tool_call','skill') AND w.id>d.id)) ORDER BY seq`, projectID)
+	return collect(rows, err, func(t *Task) []any {
+		t.db = db
+		return []any{&t.ID, &t.ProjectID, &t.Seq, &t.State, &t.Profile, &t.Harness, &t.Model, &t.SkillsJSON, &t.DispatchRule, &t.PaneID, &t.PaneLabel, &t.PlanRevision}
+	})
 }
 
 func (db *DB) OpenTaskSummaries(ctx context.Context, projectID int64) ([]Task, error) {
-	rows, err := db.queries.OpenTaskSummaries(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
-	tasks := make([]Task, 0, len(rows))
-	for _, row := range rows {
-		tasks = append(tasks, Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Title: row.Title, ShortName: row.ShortName, State: State(row.State)})
-	}
-	return tasks, nil
+	return db.taskSummaries(ctx, projectID, `t.state<>'closed'`)
 }
 
 func (db *DB) MergedTaskCandidates(ctx context.Context, projectID int64) ([]Task, error) {
-	rows, err := db.queries.MergedTaskCandidates(ctx, projectID)
+	tasks, err := db.taskSummaries(ctx, projectID, `t.state='active' AND `+taskMergedSQL)
 	if err != nil {
 		return nil, err
 	}
-	tasks := make([]Task, 0, len(rows))
-	for _, row := range rows {
-		tasks = append(tasks, Task{ID: row.ID, ProjectID: row.ProjectID, Seq: int(row.Seq), Title: row.Title, State: State(row.State)})
-	}
-	if err := db.loadTaskMemberFields(ctx, tasks); err != nil {
-		return nil, err
-	}
-	return tasks, nil
+	return tasks, db.loadTaskMemberFields(ctx, tasks)
+}
+
+func (db *DB) taskSummaries(ctx context.Context, projectID int64, filter string) ([]Task, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id,project_id,seq,title,short_name,state FROM tasks t INDEXED BY tasks_project_state_idx WHERE project_id=? AND `+filter+` ORDER BY seq`, projectID)
+	return collect(rows, err, func(t *Task) []any {
+		return []any{&t.ID, &t.ProjectID, &t.Seq, &t.Title, &t.ShortName, &t.State}
+	})
 }
 
 func (db *DB) QueuedMessageTaskIDs(ctx context.Context, projectID int64) ([]int64, error) {
