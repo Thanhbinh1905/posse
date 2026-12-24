@@ -878,10 +878,6 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 	}
 	if reportedTask(task) && !discardable && (sandboxHeld || task.Type == "research") {
 		if err := s.runActionStep(ctx, db, intent, "report.attachments", func() error {
-			home, err := s.homePath()
-			if err != nil {
-				return err
-			}
 			if task.Type == "research" {
 				if !sandboxHeld && task.ReportDigest == "" {
 					files, err := archivedTaskFiles(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq)))
@@ -917,6 +913,9 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, s.teardownIncomplete(ctx, db, project, task, "Task files archive", err)
 	}
 	if err := s.runActionStep(ctx, db, intent, "scratch.remove", func() error {
+		if err := s.saveTaskUsage(ctx, db, home, project, task); err != nil {
+			return err
+		}
 		if err := removeTaskHarnessState(home, project, task); err != nil {
 			return err
 		}

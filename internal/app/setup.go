@@ -179,7 +179,7 @@ func (s *Service) runSetup(ctx context.Context, home, manifestPath string, manif
 		return run, err
 	}
 	run.inspection.GlobalSkillsMode = skillMode
-	version := s.binaryVersion()
+	version := s.currentVersion()
 	dirs, err := setupDirectories()
 	if err != nil {
 		return run, err
@@ -1043,13 +1043,6 @@ func (s *Service) uninstallSetup(ctx *axi.Context, home, manifestPath string, ma
 		return err
 	}
 	return ctx.Print(axi.Object{{Key: "removed", Value: removed}, {Key: "state", Value: "uninstalled"}, {Key: "help", Value: []any{"Project and Task data in POSSE_HOME were preserved"}}})
-}
-
-func (s *Service) binaryVersion() string {
-	if strings.TrimSpace(s.Version) == "" {
-		return "dev"
-	}
-	return s.Version
 }
 
 func resolveSetupBinary(explicit string) (string, error) {

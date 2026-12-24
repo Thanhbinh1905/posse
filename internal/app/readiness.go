@@ -95,7 +95,7 @@ func (s *Service) machineSetupCheck(ctx context.Context) []doctorCheck {
 				return err
 			}
 		}
-		plan := s.setupPlan(home, binary, s.binaryVersion(), dirs, manifest, found, state)
+		plan := s.setupPlan(home, binary, s.currentVersion(), dirs, manifest, found, state)
 		for _, row := range plan {
 			action, _ := row["action"].(string)
 			if action != "keep" && action != "offer" && action != "offer_global" && action != "offer_removal" && action != "preserve" && action != "manual" {

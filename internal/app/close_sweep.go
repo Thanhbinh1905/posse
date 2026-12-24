@@ -319,7 +319,7 @@ func (s *Service) startHomeMaintenance(ctx context.Context, db *store.DB, projec
 	go func() {
 		defer s.endMaintenance(key)
 		now := time.Now()
-		err := errors.Join(maintainTornDownTasks(maintenanceCtx, db, home, project, retention, now), trimSharedCaches(home, now))
+		err := errors.Join(maintainTornDownTasks(maintenanceCtx, db, home, project, retention, now), trimSharedCaches(home, now), s.saveLeadUsage(maintenanceCtx, db, project))
 		if err != nil && !errors.Is(err, context.Canceled) {
 			_ = s.recordWatchMaintenanceFailure(context.Background(), db, project, fmt.Errorf("home maintenance: %w", err))
 		}
