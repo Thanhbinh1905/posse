@@ -11,7 +11,7 @@ import (
 const projectParkGrace = time.Hour
 
 // parkDeletedProject parks a Project whose folder is gone once no Worker is
-// busy. It reconciles first, or a finished Worker would stay "working" for ever.
+// busy. It reconciles first, or a closed Worker pane would stay "working".
 func (s *Service) parkDeletedProject(ctx context.Context, db *store.DB, project store.Project) (bool, error) {
 	_, _ = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now())
 	parked, err := db.ParkProjectIfIdle(ctx, project, time.Now(), 0, true)
