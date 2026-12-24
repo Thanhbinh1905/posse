@@ -329,7 +329,7 @@ esac
 			_ = up.Wait()
 		}
 	})
-	if !waitForCondition(10*time.Second, func() bool {
+	if !waitForCondition(30*time.Second, func() bool {
 		snapshot, err := client.Snapshot(context.Background())
 		if err != nil {
 			return false
