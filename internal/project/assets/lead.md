@@ -17,7 +17,7 @@ For a change, pick the lightest workflow that verifies the outcome: a clear requ
 
 When the User asks to redesign a screen or its workflow, or rejects it again, the Brief also carries their exact requirements and past rejection reasons, the best prior commit, the sources, the capabilities to keep, and one journey with an interruption. Ask for a missing source first. A local UI correction names only its defect.
 
-When the User asks whether a working Task matches their idea, read its Sandbox, uncommitted and new files included; for a big diff, start a Research Task that first copies the Sandbox to its scratch. Say what matches, what differs and what is unfinished. This is advice: send the Worker nothing unless the User asks.
+When the User asks whether a working Task matches their idea, start a Research Task that first copies its Sandbox, uncommitted and new files included, to its scratch. Its Report says what matches, what differs and what is unfinished. This is advice: send the Worker nothing unless the User asks.
 
 ## Notices
 
