@@ -14,6 +14,11 @@ import (
 
 // Anything it cannot prove empty counts as work.
 func (s *Service) unmergedWork(ctx context.Context, db *store.DB, project store.Project, task store.Task) (string, error) {
+	if task.WorktreePath == "" {
+		if neverStarted, err := taskNeverStarted(ctx, db, task); err != nil || neverStarted {
+			return "", err
+		}
+	}
 	if project.Kind == store.ProjectKindWorkspace {
 		members, err := workspaceMembers(ctx, db, project, task)
 		if err != nil || len(members) == 0 {
@@ -210,16 +215,11 @@ func currentTaskBaseRef(ctx context.Context, project store.Project, task store.T
 }
 
 func (s *Service) failedTaskEmpty(ctx context.Context, db *store.DB, project store.Project, task store.Task) (bool, string, error) {
-	if task.Declared == "fail" {
-		work, err := s.unmergedWork(ctx, db, project, task)
-		return work == "", work, err
-	}
-	neverStarted, err := taskNeverStarted(ctx, db, task)
-	if err != nil || !neverStarted {
-		return false, "", err
-	}
-	if task.WorktreePath == "" {
-		return false, "", nil
+	if task.Declared != "fail" {
+		neverStarted, err := taskNeverStarted(ctx, db, task)
+		if err != nil || !neverStarted || task.WorktreePath == "" {
+			return false, "", err
+		}
 	}
 	work, err := s.unmergedWork(ctx, db, project, task)
 	return work == "", work, err
