@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/thanhbinh1905/posse/internal/atomicfile"
 )
 
 func ReadFile(path string) (map[string]any, []byte, error) {
@@ -51,22 +50,20 @@ func SetFileContents(path, key, text string, projectFile bool) (any, []byte, err
 	return value, []byte(updated), nil
 }
 
-func UnsetFile(path, key string, projectFile bool) error {
+// UnsetFile returns the contents of path without key, or nil when key is absent.
+func UnsetFile(path, key string, projectFile bool) ([]byte, error) {
 	if _, ok := Lookup(key); !ok {
-		return &InvalidError{File: path, Key: key, Reason: "unknown configuration key"}
+		return nil, &InvalidError{File: path, Key: key, Reason: "unknown configuration key"}
 	}
 	_, original, err := ReadFile(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	updated, found, err := removeTOMLValue(string(original), key)
-	if err != nil {
-		return err
+	if err != nil || !found {
+		return nil, err
 	}
-	if !found {
-		return nil
-	}
-	return atomicfile.Write(path, []byte(updated), filePerm(path))
+	return []byte(updated), nil
 }
 
 func parseSetting(key string, spec KeySpec, text string, projectFile bool) (any, string, error) {
