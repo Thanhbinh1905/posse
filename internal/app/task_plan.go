@@ -208,7 +208,16 @@ func (s *Service) status(ctx *axi.Context, args []string) error {
 	if task.DoneRefused != "" {
 		output = append(output, axi.Field{Key: "done_refused", Value: task.DoneRefused})
 	}
-	return ctx.Print(append(output, axi.Field{Key: "plan", Value: plan}))
+	if plan != nil {
+		output = append(output, axi.Field{Key: "plan", Value: planSummary(plan)})
+	}
+	help := []any{"Run `posse brief` for the launch Brief, or `posse status " + taskIDString(task.Seq) + "` for the original Brief"}
+	return ctx.Print(append(output, axi.Field{Key: "help", Value: help}))
+}
+
+// planSummary leaves out the launch inputs, which make a frozen plan tens of KB.
+func planSummary(plan *store.Plan) axi.Object {
+	return axi.Object{{Key: "version", Value: plan.Version}, {Key: "revision", Value: plan.Revision}, {Key: "type", Value: plan.Type}, {Key: "delivery", Value: plan.Delivery}}
 }
 
 func admittedPlanFailure(err error) error {

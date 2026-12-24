@@ -1,11 +1,8 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
@@ -719,14 +715,12 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 			}
 			view["wait_reason"] = waitReason
 		}
-		view["plan"] = plan
-		if !ctx.JSON {
-			readable, err := planWithTextInputs(plan)
-			if err != nil {
-				return err
-			}
-			view["plan"] = readable
+		view["plan"] = planSummary(plan)
+		brief, _, err := frozenTaskBrief(task, plan)
+		if err != nil {
+			return err
 		}
+		view["brief"] = string(brief)
 	}
 	if taskNeedsUser(task) {
 		reason, err := taskFailureReason(ctx.Context, db, task)
@@ -1004,51 +998,6 @@ func noticeTaskName(ctx context.Context, db *store.DB, projectID, id int64) stri
 		return ""
 	}
 	return taskDisplayName(task)
-}
-
-// planWithTextInputs renders each frozen input as text so `status <task>` is
-// readable; input bytes that are not valid UTF-8 stay base64 under bytes_base64.
-func planWithTextInputs(plan *store.Plan) (any, error) {
-	encoded, err := json.Marshal(plan)
-	if err != nil {
-		return nil, err
-	}
-	view, err := axi.ParseOrderedJSON(bytes.NewReader(encoded))
-	if err != nil {
-		return nil, err
-	}
-	root, ok := view.(axi.Object)
-	if !ok {
-		return view, nil
-	}
-	for _, field := range root {
-		inputs, ok := field.Value.([]any)
-		if field.Key != "inputs" || !ok {
-			continue
-		}
-		for _, item := range inputs {
-			input, ok := item.(axi.Object)
-			if !ok {
-				continue
-			}
-			for index, entry := range input {
-				if entry.Key != "bytes" {
-					continue
-				}
-				encoded, _ := entry.Value.(string)
-				raw, err := base64.StdEncoding.DecodeString(encoded)
-				if err != nil {
-					continue
-				}
-				if utf8.Valid(raw) {
-					input[index] = axi.Field{Key: "text", Value: string(raw)}
-				} else {
-					input[index] = axi.Field{Key: "bytes_base64", Value: encoded}
-				}
-			}
-		}
-	}
-	return root, nil
 }
 
 func taskNeedsUser(task store.Task) bool {
