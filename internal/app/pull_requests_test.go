@@ -321,6 +321,24 @@ func TestGreenhouseMergeUsesPullRequestLifecycle(t *testing.T) {
 	} else if !store.IsNotFound(err) {
 		t.Fatal(err)
 	}
+	gitTest(t, fixture.root, "--git-dir", fixture.remote, "symbolic-ref", "HEAD", "refs/heads/main")
+	gitTest(t, fixture.worktree, "push", "origin", "posse/t1:refs/heads/main")
+	fixture.setGraphQLState(t, "MERGED", "SUCCESS", "APPROVED", "MERGEABLE", fixture.headSHA, fixture.headSHA)
+	removeFixtureTaskPane(fixture)
+	t.Chdir(fixture.repo)
+	cfg, err := config.Load(fixture.home, fixture.project.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.pollProjectPullRequests(ctx, fixture.db, fixture.project, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.autoTeardownMergedTasks(ctx, fixture.db, fixture.project, cfg, 0); err != nil {
+		t.Fatal(err)
+	}
+	if left := gitTest(t, fixture.repo, "ls-remote", "--heads", "origin", "posse/t1", "greenhouse/run-1"); strings.TrimSpace(left) != "" {
+		t.Fatalf("merged branches remain on origin:\n%s", left)
+	}
 }
 
 func TestPRMergeUsesPRTitleInsteadOfItsSingleCommitMessage(t *testing.T) {
@@ -847,11 +865,11 @@ func TestDeleteMergedRemoteBranchRequiresCurrentMergedPRHead(t *testing.T) {
 				gitTest(t, fixture.worktree, "commit", "--allow-empty", "-m", "advance after merge")
 				gitTest(t, fixture.worktree, "push", "origin", "refs/heads/posse/t1:refs/heads/posse/t1")
 			}
-			removed, err := deleteMergedRemoteBranch(context.Background(), fixture.project, fixture.task, config.Config{}, fixture.headSHA)
-			if err != nil {
-				t.Fatalf("deleteMergedRemoteBranch: %v", err)
-			}
+			removed, kept := deleteMergedRemoteBranch(context.Background(), fixture.project, fixture.task, config.Config{}, fixture.headSHA)
 			wantRemoved := scenario == "merged" || scenario == "legacy-gh"
+			if wantRemoved != (len(kept) == 0) {
+				t.Fatalf("kept = %q", kept)
+			}
 			if removed != wantRemoved {
 				t.Fatalf("removed = %t, want %t", removed, wantRemoved)
 			}
