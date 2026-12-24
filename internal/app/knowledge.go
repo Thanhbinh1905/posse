@@ -265,7 +265,7 @@ func appendKnowledgeInstructions(instructions string, project store.Project, ent
 // noteLayerBudget counts what each role loads from one layer. The User layer
 // counts entries a Project shadows, because other Projects load them.
 func noteLayerBudget(home string, layer store.Project, cfg config.Config) (knowledgeBudget, error) {
-	budget := knowledgeBudget{Layer: layer, Limit: cfg.Knowledge.BudgetBytes}
+	budget := knowledgeBudget{Layer: layer, Limit: config.DefaultKnowledgeBudgetBytes}
 	knowledge := 0
 	if cfg.Knowledge.Enabled {
 		entries, err := readKnowledgeDir(knowledgeDir(home, layer), knowledgeLayer(layer))
