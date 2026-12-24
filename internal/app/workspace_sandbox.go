@@ -427,14 +427,7 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 	if _, err := gitOutput(ctx, mirror, "worktree", "add", "-b", task.Branch, path, base); err != nil {
 		return "", err
 	}
-	if has, err := worktreeHasSubmodules(ctx, path); err != nil {
-		return "", err
-	} else if has {
-		if _, err := commandStdoutArgsWithEnv(ctx, path, []string{"PATH=" + gitSubmodulePath()}, "git", "-C", path, "submodule", "update", "--init", "--recursive"); err != nil {
-			return "", err
-		}
-	}
-	return base, nil
+	return base, updateSubmodules(ctx, path)
 }
 
 // workspaceSandboxTargets lists every member, including missing ones, so stale
