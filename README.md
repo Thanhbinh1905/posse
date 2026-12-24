@@ -31,7 +31,7 @@ sequenceDiagram
         Lead->>You: Ask to merge
         You->>Lead: Approve
     end
-    Lead->>Lead: posse merge
+    Lead->>Lead: posse merge t1 --execute
 ```
 
 ## Install
