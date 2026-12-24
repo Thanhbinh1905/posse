@@ -3,7 +3,6 @@
 // FIRSTMATE-LICENSE).
 import type { EngineInterface, Register } from "claude-code";
 
-const frames = ["░░▒▓", "░▒▓█", "▒▓█▓", "▓█▓▒", "█▓▒░", "▓▒░░"];
 const inboxWait = /\bposse\s+inbox\s+--wait\b/;
 const key = (text: string) => text.trim();
 
@@ -110,7 +109,8 @@ export const register: Register = (on) => {
   on("ui.render", { component: "Spinner" }, async ($, e, next) => {
     await sync($);
     if (!enabled) return next(e);
-    const { Text } = $.ui.resolve(e);
-    return Text({ color: "suggestion", children: frames[Math.floor(Date.now() / 225) % frames.length] });
+    if (e.surface !== "terminal" && e.surface !== "desktop") return next(e); // no Client element elsewhere
+    const { Client } = $.ui.resolve(e);
+    return Client({ key: "indicator", module: "./indicator.ts" });
   });
 };
