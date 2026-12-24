@@ -154,8 +154,7 @@ func (c Config) MemberDeleteBranchOnMerge(name string) bool {
 
 // Knowledge controls curated User and Project knowledge (ADR 0032).
 type Knowledge struct {
-	Enabled     bool `toml:"enabled" json:"enabled"`
-	BudgetBytes int  `toml:"budget_bytes" json:"budget_bytes"`
+	Enabled bool `toml:"enabled" json:"enabled"`
 }
 
 const DefaultKnowledgeBudgetBytes = 8192
@@ -434,7 +433,7 @@ func defaultMap() map[string]any {
 		"sandbox":         map[string]any{"confine": "auto"},
 		"ci_loop":         map[string]any{"max_fix_rounds": 3, "rerun_cancelled": 1, "flake_window": "168h"},
 		"lead":            map[string]any{"kind": "", "profiles": map[string]any{}},
-		"knowledge":       map[string]any{"enabled": true, "budget_bytes": DefaultKnowledgeBudgetBytes},
+		"knowledge":       map[string]any{"enabled": true},
 		"defaults": map[string]any{
 			"max_workers": 4, "dispatch_inheritance": "kind", "stall_after": "20m", "idle_after": "3m", "recovery_attempts": 3, "recovery_backoff": "5s", "delivery": "greenhouse",
 			"merge_method": "squash", "pr_poll": defaultPRPoll,
@@ -520,9 +519,6 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	}
 	if !oneOf(c.Defaults.DispatchInheritance, "kind", "lead_profile") {
 		add("defaults.dispatch_inheritance", "must be kind or lead_profile")
-	}
-	if c.Knowledge.BudgetBytes < 1 {
-		add("knowledge.budget_bytes", "must be positive")
 	}
 	if c.Defaults.RecoveryAttempts < 1 {
 		add("defaults.recovery_attempts", "must be positive")
