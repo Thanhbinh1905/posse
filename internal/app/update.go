@@ -3,6 +3,7 @@ package app
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -64,10 +65,7 @@ func (s *Service) releaseClient() *http.Client {
 	return &http.Client{Timeout: 8 * time.Second}
 }
 func (s *Service) releaseEndpoint() string {
-	if s.updateURL != "" {
-		return s.updateURL
-	}
-	return releaseAPI
+	return cmp.Or(s.updateURL, releaseAPI)
 }
 func (s *Service) getGitHub(ctx context.Context, endpoint, what string, target any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -226,8 +224,8 @@ func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) erro
 	if os.Getenv(workerHomeEnv) != "" || s.workerCaller(ctx, home) {
 		return cli.Fail("lead_only", "a Worker cannot update its own posse home")
 	}
-	if s.herdrContext == nil || !s.herdrContext() {
-		return nil
+	if err := refusePreBaseline(ctx, home); err != nil || s.herdrContext == nil || !s.herdrContext() {
+		return err
 	}
 	inheritedPane := os.Getenv("HERDR_PANE_ID")
 	if inheritedPane == "" {
@@ -245,9 +243,6 @@ func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) erro
 	}
 	if db != nil {
 		defer db.Close()
-		if version, err := db.SchemaVersion(ctx); err == nil && store.PreBaseline(version) {
-			return schemaFailure(&store.LegacySchemaError{Version: version}, home)
-		}
 		if _, err := s.taskByPane(ctx, db, paneID); err == nil {
 			return cli.Fail("update_failed", "a Worker pane cannot install a Posse update", updateInstallHelp)
 		} else if !store.IsNotFound(err) {
@@ -608,12 +603,8 @@ func (s *Service) updatePreflight(ctx *axi.Context, args []string) error {
 	if s.workerCaller(ctx.Context, home) {
 		return cli.Fail("lead_only", "a Worker cannot update its home")
 	}
-	version, err := store.SchemaVersionAt(ctx.Context, filepath.Join(home, "posse.db"))
-	if err == nil && store.PreBaseline(version) {
-		err = &store.LegacySchemaError{Version: version}
-	}
-	if err != nil {
-		return schemaFailure(err, home)
+	if err := refusePreBaseline(ctx.Context, home); err != nil {
+		return err
 	}
 	err = config.ValidateAll(home)
 	if err == nil {

@@ -391,8 +391,8 @@ func (s *Service) upProject(ctx context.Context, home, dir string) (project stor
 	if _, err := db.ExecContext(ctx, `PRAGMA busy_timeout=200`); err != nil {
 		return project, recorded, false, err
 	}
-	if version, err := db.SchemaVersion(ctx); err == nil && store.PreBaseline(version) {
-		return project, recorded, false, schemaFailure(&store.LegacySchemaError{Version: version}, home)
+	if err := refusePreBaseline(ctx, home); err != nil {
+		return project, recorded, false, err
 	}
 	if _, err := db.Projects(ctx); err != nil {
 		if pathWithin(filepath.Join(resolvedPath(home), "tasks"), resolvedPath(dir)) {
