@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -42,7 +41,8 @@ func taskScopeUnit(home, project string, seq int) string {
 }
 
 func systemdUserManagerReachable(ctx context.Context) bool {
-	return exec.CommandContext(ctx, "systemctl", "--user", "show-environment").Run() == nil
+	_, err := commandOutputArgs(ctx, "", "systemctl", "--user", "show-environment")
+	return err == nil
 }
 
 func ensureTaskMarker(ctx context.Context, db *store.DB, task store.Task) (store.Task, error) {
@@ -92,8 +92,8 @@ func (s *Service) enterTaskScope(ctx context.Context, home string, project store
 
 func callSystemdManager(ctx context.Context, method string, args ...string) error {
 	args = append([]string{"--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", method}, args...)
-	if output, err := exec.CommandContext(ctx, "busctl", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(output)))
+	if output, err := commandOutputArgs(ctx, "", "busctl", args...); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(output))
 	}
 	return nil
 }
@@ -169,8 +169,11 @@ func stopMarkedTaskProcesses(home, project string, task store.Task) error {
 // Interactive pane shells ignore SIGTERM. The stop's SIGHUP ends them once
 // every other process in the scope had agentStopGrace to handle SIGTERM.
 func (s *Service) stopTaskScope(ctx context.Context, project store.Project, task store.Task, unit string) error {
-	cgroup, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=ControlGroup", "--value", unit).Output()
-	if err == nil && strings.TrimSpace(string(cgroup)) != "" && exec.CommandContext(ctx, "systemctl", "--user", "kill", "--signal=SIGTERM", unit).Run() == nil {
+	cgroup, err := commandStdoutArgs(ctx, "", "systemctl", "--user", "show", "--property=ControlGroup", "--value", unit)
+	if err == nil && strings.TrimSpace(cgroup) != "" {
+		_, err = commandOutputArgs(ctx, "", "systemctl", "--user", "kill", "--signal=SIGTERM", unit)
+	}
+	if err == nil && strings.TrimSpace(cgroup) != "" {
 		panes, err := s.taskPaneProcesses(ctx, project, task)
 		if err != nil {
 			return err
@@ -179,7 +182,7 @@ func (s *Service) stopTaskScope(ctx context.Context, project store.Project, task
 		for _, info := range panes {
 			shells[strconv.Itoa(info.ShellPID)] = true
 		}
-		procs := filepath.Join("/sys/fs/cgroup", strings.TrimSpace(string(cgroup)), "cgroup.procs")
+		procs := filepath.Join("/sys/fs/cgroup", strings.TrimSpace(cgroup), "cgroup.procs")
 		for deadline := time.Now().Add(agentStopGrace); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 			contents, err := os.ReadFile(procs)
 			if err != nil || !slices.ContainsFunc(strings.Fields(string(contents)), func(pid string) bool { return !shells[pid] }) {
@@ -187,8 +190,8 @@ func (s *Service) stopTaskScope(ctx context.Context, project store.Project, task
 			}
 		}
 	}
-	if output, err := exec.CommandContext(ctx, "systemctl", "--user", "stop", unit).CombinedOutput(); err != nil && !strings.Contains(string(output), "not loaded") {
-		return fmt.Errorf("stop Task scope %s: %w: %s", unit, err, strings.TrimSpace(string(output)))
+	if output, err := commandOutputArgs(ctx, "", "systemctl", "--user", "stop", unit); err != nil && !strings.Contains(output, "not loaded") {
+		return fmt.Errorf("stop Task scope %s: %w: %s", unit, err, strings.TrimSpace(output))
 	}
 	return nil
 }

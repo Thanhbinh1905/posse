@@ -16,6 +16,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/dispatch"
+	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -343,6 +344,7 @@ func (s *Service) launchQueuedTaskDetached(ctx context.Context, db *store.DB, ho
 		if waitErr != nil {
 			fmt.Fprintf(os.Stderr, "queued Task %s launch stopped: %v (see %s)\n", taskIDString(queued.Seq), waitErr, logPath)
 		}
+	case <-time.After(execgroup.Limit): // The launch goes on, and a later pass can report it.
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}

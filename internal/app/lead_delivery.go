@@ -14,7 +14,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
-	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -370,13 +369,9 @@ func openCodePluginConfig(existing, plugin string) (string, error) {
 // holds it until the current turn ends and never touches the composer, so it is
 // safe while the pane is focused or the User is typing.
 func queueCodexPrompt(ctx context.Context, cwd, session, prompt string) error {
-	commandContext, cancel := context.WithTimeout(ctx, codexQueueTimeout)
-	defer cancel()
-	command := execgroup.CommandContext(commandContext, "codex", "queue", "--thread", session, "--message", prompt)
-	command.Dir = cwd
-	output, err := command.CombinedOutput()
+	output, err := runExternalCommand(ctx, codexQueueTimeout, cwd, nil, false, "codex", "queue", "--thread", session, "--message", prompt)
 	if err != nil {
-		return fmt.Errorf("codex queue: %w: %s", err, strings.TrimSpace(string(output)))
+		return fmt.Errorf("codex queue: %w: %s", err, strings.TrimSpace(output))
 	}
 	return nil
 }

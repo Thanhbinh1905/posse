@@ -2,6 +2,7 @@ package herdr
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,11 +30,11 @@ type Adapter interface {
 }
 
 type Client struct {
-	Binary       string
-	Env          []string
-	serial       atomic.Uint64
-	protocolOnce sync.Once
-	protocolErr  error
+	Binary     string
+	Env        []string
+	serial     atomic.Uint64
+	protocolMu sync.Mutex
+	protocolOK bool
 }
 
 func New() *Client {
@@ -269,21 +270,25 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 }
 
 func (c *Client) CheckProtocol(ctx context.Context) error {
-	c.protocolOnce.Do(func() {
-		status, err := c.Status(ctx)
-		if err != nil {
-			c.protocolErr = err
-			return
-		}
-		if !status.Running {
-			c.protocolErr = &Error{Code: "herdr_unavailable", Message: "Herdr server is not running"}
-			return
-		}
-		if status.Protocol < MinimumProtocol || !status.Compatible {
-			c.protocolErr = &Error{Code: "herdr_failed", Message: fmt.Sprintf("posse requires Herdr protocol %d or newer; server reports %d", MinimumProtocol, status.Protocol)}
-		}
-	})
-	return c.protocolErr
+	c.protocolMu.Lock()
+	defer c.protocolMu.Unlock()
+	if c.protocolOK {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	status, err := c.Status(ctx)
+	if err != nil {
+		return err
+	}
+	if !status.Running {
+		return &Error{Code: "herdr_unavailable", Message: "Herdr server is not running"}
+	}
+	if status.Protocol < MinimumProtocol || !status.Compatible {
+		return &Error{Code: "herdr_failed", Message: fmt.Sprintf("posse requires Herdr protocol %d or newer; server reports %d", MinimumProtocol, status.Protocol)}
+	}
+	c.protocolOK = true
+	return nil
 }
 
 func (c *Client) Run(ctx context.Context, args ...string) ([]byte, error) {
@@ -295,6 +300,7 @@ func (c *Client) Run(ctx context.Context, args ...string) ([]byte, error) {
 	command.Env = c.commandEnvironment()
 	output, err := command.CombinedOutput()
 	if err != nil {
+		err = cmp.Or(ctx.Err(), err)
 		return nil, normalizeError(fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output))))
 	}
 	return output, nil
@@ -359,7 +365,7 @@ func (c *Client) StartIsolatedServer() (*ServerProcess, error) {
 	if binary == "" {
 		binary = "herdr"
 	}
-	command := execgroup.Command(binary, "server")
+	command := execgroup.CommandContext(context.Background(), binary, "server")
 	command.Env = c.commandEnvironment()
 	if err := command.Start(); err != nil {
 		return nil, err

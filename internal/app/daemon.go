@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,6 +25,10 @@ import (
 )
 
 const idlePassInterval = time.Minute
+
+// passWait is how long one Project's pass can hold back the others. A longer
+// one, such as a Teardown that takes minutes, continues beside them.
+const passWait = 30 * time.Second
 
 // daemonProcess is true inside `posse _daemon`.
 var daemonProcess bool
@@ -87,7 +93,7 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 		}()
 	}
 	states := map[int64]*watchPassState{}
-	startResumed := map[int64]bool{}
+	var passes sync.WaitGroup
 	databaseChanged := watchFile(db.Path)
 	changed := func() bool { return executableChanged() || databaseChanged() }
 	err = daemon.Run(runCtx, home, changed, func(passContext context.Context, requested bool) (bool, error) {
@@ -97,64 +103,74 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 		}
 		up := false
 		for _, project := range projects {
-			if !projectUp(project) {
+			state := cmp.Or(states[project.ID], &watchPassState{})
+			states[project.ID] = state
+			if !state.running.TryLock() {
+				up = true
 				continue
 			}
-			if err := db.ApplyActionEvents(passContext, project.ID); err != nil {
-				logf("apply action events: %v", err)
+			if !projectUp(project) {
+				state.running.Unlock()
+				continue
 			}
-			before := time.Now().Add(-2 * time.Minute).UnixMilli()
-			if !startResumed[project.ID] {
-				before = time.Now().UnixMilli()
-			}
-			actions, actionErr := db.Actions(passContext, project.ID)
-			if actionErr != nil {
-				logf("read actions: %v", actionErr)
-			}
-			if slices.ContainsFunc(actions, func(action store.Action) bool { return action.UpdatedAt <= before && !action.OwnerAlive() }) {
-				cfg, err := config.Load(home, project.Name)
-				var snapshot herdr.Snapshot
-				if err == nil {
-					snapshot, err = s.snapshot(passContext)
+			up = true
+			done := make(chan struct{})
+			passes.Go(func() {
+				defer close(done)
+				defer state.running.Unlock()
+				if err := db.ApplyActionEvents(passContext, project.ID); err != nil {
+					logf("apply action events: %v", err)
 				}
-				leadStarted := leadAgentStarted(project, snapshot)
-				if err == nil {
-					err = s.resumeActions(passContext, db, project, cfg, snapshot, true, leadStarted, before)
+				before := time.Now().Add(-2 * time.Minute).UnixMilli()
+				if !state.startResumed {
+					before = time.Now().UnixMilli()
 				}
-				if err != nil {
-					logf("resume actions: %v", err)
+				actions, actionErr := db.Actions(passContext, project.ID)
+				if actionErr != nil {
+					logf("read actions: %v", actionErr)
 				}
-				startResumed[project.ID] = startResumed[project.ID] || err == nil && leadStarted
-			} else if actionErr == nil {
-				startResumed[project.ID] = true
-			}
-			state := states[project.ID]
-			if state == nil {
-				state = &watchPassState{}
-				states[project.ID] = state
-			}
-			if err := s.wakeLead(passContext, db, project, state); err != nil {
-				logf("Lead wake failed for %s: %v", project.Name, err)
-			}
-			if !requested && time.Now().Before(state.nextIdlePass) {
-				if needed, err := db.ProjectNeedsPass(passContext, project.ID); err == nil && !needed {
-					up = true
-					continue
+				if slices.ContainsFunc(actions, func(action store.Action) bool { return action.UpdatedAt <= before && !action.OwnerAlive() }) {
+					cfg, err := config.Load(home, project.Name)
+					var snapshot herdr.Snapshot
+					if err == nil {
+						snapshot, err = s.snapshot(passContext)
+					}
+					leadStarted := leadAgentStarted(project, snapshot)
+					if err == nil {
+						err = s.resumeActions(passContext, db, project, cfg, snapshot, true, leadStarted, before)
+					}
+					if err != nil {
+						logf("resume actions: %v", err)
+					}
+					state.startResumed = state.startResumed || err == nil && leadStarted
+				} else if actionErr == nil {
+					state.startResumed = true
 				}
+				if err := s.wakeLead(passContext, db, project, state); err != nil {
+					logf("Lead wake failed for %s: %v", project.Name, err)
+				}
+				if !requested && time.Now().Before(state.nextIdlePass) {
+					if needed, err := db.ProjectNeedsPass(passContext, project.ID); err == nil && !needed {
+						return
+					}
+				}
+				interval := idlePassInterval
+				if cfg, err := config.Load(home, project.Name); err == nil {
+					interval = min(interval, parseDurationOr(cfg.Defaults.PRPoll, interval))
+				}
+				state.nextIdlePass = time.Now().Add(interval)
+				if _, err := s.watchProjectPass(&passCtx, db, project, state); err != nil {
+					logf("Watch pass failed for %s: %v", project.Name, err)
+				}
+			})
+			select {
+			case <-done:
+			case <-time.After(passWait):
 			}
-			interval := idlePassInterval
-			if cfg, err := config.Load(home, project.Name); err == nil {
-				interval = min(interval, parseDurationOr(cfg.Defaults.PRPoll, interval))
-			}
-			state.nextIdlePass = time.Now().Add(interval)
-			served, err := s.watchProjectPass(&passCtx, db, project, state)
-			if err != nil {
-				logf("Watch pass failed for %s: %v", project.Name, err)
-			}
-			up = up || served
 		}
 		return up, nil
 	}, logf)
+	passes.Wait()
 	stop()
 	if !s.stopWatchMaintenance(4 * time.Second) {
 		logf("Watch maintenance shutdown timed out")

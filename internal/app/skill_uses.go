@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/execgroup"
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
@@ -96,7 +96,7 @@ func repoChanges(worktreePath, baseRef string) (codeChanged, hasChanges, ok bool
 	}
 	for _, args := range commands {
 		cmdArgs := append([]string{"-C", worktreePath}, args...)
-		output, err := exec.Command("git", cmdArgs...).Output()
+		output, err := execgroup.Command("git", cmdArgs...).Output()
 		if err != nil {
 			return false, false, false
 		}
