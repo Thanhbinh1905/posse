@@ -65,6 +65,6 @@ Only read until the User approves. Check, for this Project and any other the Use
 3. **Preferences** (`posse config show preferences`): rules repeated within or across layers, and rules that no longer match the settings or the Project.
 4. **Disk** (`du -sh` on the Posse home, the folder that holds `projects/` in the paths above): the large folders, what each holds, and which open Task in `posse status` needs it.
 
-Report each finding with the change you propose and its effect, then wait. Apply only what the User approves, through the CLI: `posse config set knowledge <id> ... --when "<condition>"` to load an entry on demand, `posse config unset knowledge <id>` to archive it, `posse config set preferences` to rewrite a layer. Free disk space with `posse close` or a shorter `retention`; files under `tasks/` and `mirrors/` can be the only copy of unmerged work, so never delete them by hand.
+Report each finding with the change you propose and its effect, then wait. Apply only what the User approves, through the CLI: `posse config set knowledge <id> ... --when "<condition>"` to load an entry on demand, `posse config unset knowledge <id> --reason "<why>"` to archive it, `posse config set preferences` to rewrite a layer. Free disk space with `posse close` or a shorter `retention`; files under `tasks/` and `mirrors/` can be the only copy of unmerged work, so never delete them by hand.
 
 Done when the User has approved or declined every finding.
