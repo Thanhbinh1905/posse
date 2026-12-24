@@ -243,13 +243,16 @@ func (s *Service) saveTaskUsage(ctx context.Context, db *store.DB, home string, 
 	if last == 0 {
 		limited, cancel := context.WithTimeout(ctx, taskUsageTimeout)
 		defer cancel()
-		repositories := taskRepositories(limited, db, project, task)
-		if task.Merged() {
-			rows["changed_lines"] = []any{s.changedLines(limited, repositories)}
+		members, err := s.mergeMembers(limited, db, project, task)
+		if err != nil {
+			rows["greenhouse_usage"] = []any{usageRow{Version: s.currentVersion(), Model: "unknown", Incomplete: true}}
 		}
-		for _, repository := range repositories {
-			if repository.MergeMode == "greenhouse" {
-				rows["greenhouse_usage"] = append(rows["greenhouse_usage"], s.greenhouseUsage(limited, repository)...)
+		if task.Merged() {
+			rows["changed_lines"] = []any{s.changedLines(limited, members)}
+		}
+		for _, member := range members {
+			if member.task.MergeMode == "greenhouse" {
+				rows["greenhouse_usage"] = append(rows["greenhouse_usage"], s.greenhouseUsage(limited, member.task)...)
 			}
 		}
 	}
@@ -288,18 +291,6 @@ func (s *Service) saveLeadUsage(ctx context.Context, db *store.DB, project store
 	return db.RecordUsage(ctx, now, project.ID, 0, map[string][]any{"usage": scan.rows(s.currentVersion(), "unknown")})
 }
 
-func taskRepositories(ctx context.Context, db *store.DB, project store.Project, task store.Task) []store.Task {
-	if project.Kind != store.ProjectKindWorkspace {
-		return []store.Task{task}
-	}
-	members, _ := workspaceMembers(ctx, db, project, task)
-	tasks := make([]store.Task, 0, len(members))
-	for _, member := range members {
-		tasks = append(tasks, member.task)
-	}
-	return tasks
-}
-
 // greenhouseUsage lists the model attempts of the latest Greenhouse run.
 func (s *Service) greenhouseUsage(ctx context.Context, task store.Task) []any {
 	run, err := s.readGreenhouseRun(ctx, task.WorktreePath, "")
@@ -313,26 +304,31 @@ func (s *Service) greenhouseUsage(ctx context.Context, task store.Task) []any {
 	return rows
 }
 
-func (s *Service) changedLines(ctx context.Context, tasks []store.Task) map[string]any {
-	added, deleted, incomplete := 0, 0, len(tasks) == 0
-	for _, task := range tasks {
-		if task.MergedRef == "" {
+func (s *Service) changedLines(ctx context.Context, members []mergeMember) map[string]any {
+	added, deleted, incomplete := 0, 0, len(members) == 0
+	for _, member := range members {
+		path, root, merged := member.task.WorktreePath, member.project.Root, member.task.MergedRef
+		if merged == "" {
 			continue
 		}
-		head := cmp.Or(task.GatedSHA, "HEAD")
-		diff, err := gitOutput(ctx, task.WorktreePath, "diff", "--numstat", task.BaseRef+"..."+head)
-		if err != nil || diff == "" {
-			// A fast-forward or a merge commit put the branch itself in the target.
-			// The reflog of the target has the last commit without it.
-			diff = ""
-			reflog, _ := gitOutput(ctx, task.WorktreePath, "log", "--walk-reflogs", "--format=%H", task.BaseRef)
-			for _, before := range strings.Fields(reflog) {
-				if !gitAncestor(ctx, task.WorktreePath, head, before) {
-					diff, err = gitOutput(ctx, task.WorktreePath, "diff", "--numstat", before+"..."+head)
+		if member.task.MergeMode == "local" {
+			path = root
+		} else if _, err := gitOutput(ctx, path, "cat-file", "-e", merged); err != nil {
+			_, _ = gitFetch(ctx, path, "origin", merged)
+		}
+		before := merged + "^1"
+		if gitAncestor(ctx, path, merged, member.head) {
+			// A fast-forward made no commit, so only the reflog has the old target.
+			target, _ := sandboxTargetRef(ctx, root, taskTargetBranch(member.project, member.task))
+			reflog, _ := gitOutput(ctx, root, "log", "--walk-reflogs", "--format=%H", target)
+			before = member.head
+			for _, before = range strings.Fields(reflog) {
+				if !gitAncestor(ctx, root, member.head, before) {
 					break
 				}
 			}
 		}
+		diff, err := gitOutput(ctx, path, "diff", "--numstat", before+"..."+member.head)
 		incomplete = incomplete || err != nil || diff == ""
 		for line := range strings.Lines(diff) {
 			if fields := strings.Fields(line); len(fields) > 2 {
