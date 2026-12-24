@@ -213,7 +213,7 @@ func (s *Service) writeConfig(ctx context.Context, db *store.DB, home, projectNa
 	}
 	if err := record(); err != nil {
 		if rollbackErr := restoreConfigFile(path, original, existed, mode); rollbackErr != nil {
-			return errors.Join(err, fmt.Errorf("restore previous config: %w", rollbackErr))
+			err = errors.Join(err, fmt.Errorf("restore previous config: %w", rollbackErr))
 		}
 		return err
 	}
@@ -245,13 +245,10 @@ func validateConfigContents(ctx context.Context, db *store.DB, home, projectName
 	}
 	for _, scope := range append([]string{""}, scopes...) {
 		contents, err := os.ReadFile(config.ConfigPath(home, scope))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
 		if err == nil {
 			err = stage(scope, contents)
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -281,11 +278,10 @@ func validateConfigContents(ctx context.Context, db *store.DB, home, projectName
 			if scope == projectName {
 				ownKeys = append(ownKeys, key)
 				if own == nil {
-					copy := *invalid
-					copy.File = config.ConfigPath(home, projectName)
-					own = &copy
+					invalid.File = config.ConfigPath(home, projectName)
+					own = invalid
 				}
-			} else if !slices.Contains(ownKeys, key) || values[table] != nil {
+			} else if !slices.Contains(ownKeys, key) || values[table] != nil && invalid.File != config.ConfigPath(stagingHome, "") {
 				broken = append(broken, "Project "+scope+": "+key)
 			}
 		}

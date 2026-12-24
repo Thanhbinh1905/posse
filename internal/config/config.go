@@ -565,7 +565,13 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 			add("dispatch.default", "references unknown Profile "+c.DispatchDefault.Use)
 		}
 	}
+	lastFile, projectRules := file, 0
 	for i, rule := range c.Dispatch {
+		if rule.Source == "global" {
+			file, i = c.Files[0], i-projectRules
+		} else {
+			projectRules++
+		}
 		if rule.Type != "" && !oneOf(rule.Type, "change", "research", "review") {
 			add(fmt.Sprintf("dispatch_rules[%d].type", i), "must be change, research or review")
 		}
@@ -579,6 +585,7 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 			}
 		}
 	}
+	file = lastFile
 	for _, name := range sortedMapKeys(c.Profiles) {
 		profile := c.Profiles[name]
 		if profile.Kind == "" {

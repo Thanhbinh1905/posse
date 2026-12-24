@@ -50,7 +50,6 @@ func SetFileContents(path, key, text string, projectFile bool) (any, []byte, err
 	return value, []byte(updated), nil
 }
 
-// UnsetFile returns the contents of path without key, or nil when key is absent.
 func UnsetFile(path, key string, projectFile bool) ([]byte, error) {
 	if _, ok := Lookup(key); !ok {
 		return nil, &InvalidError{File: path, Key: key, Reason: "unknown configuration key"}
