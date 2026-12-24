@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,13 +12,9 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func enableKnowledge(t *testing.T, home string, budget int) {
+func enableKnowledge(t *testing.T, home string) {
 	t.Helper()
-	content := "[knowledge]\nenabled = true\n"
-	if budget > 0 {
-		content += "budget_bytes = " + strconv.Itoa(budget) + "\n"
-	}
-	writePreferenceFile(t, home, "config.toml", content)
+	writePreferenceFile(t, home, "config.toml", "[knowledge]\nenabled = true\n")
 }
 
 func writeKnowledgeBody(t *testing.T, root, content string) string {
@@ -101,7 +96,7 @@ func TestKnowledgeWriteNeedsNoEnablementByDefault(t *testing.T) {
 
 func TestKnowledgeLoadsWithProvenanceAndNoAuthority(t *testing.T) {
 	f := newPreferenceSetFixture(t)
-	enableKnowledge(t, f.home, 0)
+	enableKnowledge(t, f.home)
 	writePreferenceFile(t, f.home, "preferences/lead.md", "Lead preference marker.\n")
 	t.Chdir(f.repo)
 	body := writeKnowledgeBody(t, f.root, "User layer stack marker.\n")
@@ -169,7 +164,7 @@ func TestKnowledgeLoadsWithProvenanceAndNoAuthority(t *testing.T) {
 
 func TestFullLayerSavesNotesAndAsksToShorten(t *testing.T) {
 	f := newPreferenceSetFixture(t)
-	enableKnowledge(t, f.home, 0)
+	enableKnowledge(t, f.home)
 	t.Chdir(f.repo)
 	writePreferenceFile(t, f.home, "projects/shop/preferences/worker.md", strings.Repeat("w", 7092)+"\n")
 	first := writeKnowledgeBody(t, f.root, strings.Repeat("a", 250)+"\n")
@@ -258,7 +253,7 @@ func TestLeadShortensFullPreferencesWithoutQuote(t *testing.T) {
 
 func TestKnowledgeSourcesPointToReportsNotLiveState(t *testing.T) {
 	f := newPreferenceSetFixture(t)
-	enableKnowledge(t, f.home, 0)
+	enableKnowledge(t, f.home)
 	t.Chdir(f.repo)
 	body := writeKnowledgeBody(t, f.root, "Outcome summary.\n")
 	for _, source := range []string{"task:t3", "pr:12", "t3", "ref:", "report:3"} {
@@ -298,7 +293,7 @@ func TestKnowledgeSourcesPointToReportsNotLiveState(t *testing.T) {
 
 func TestWorkerKnowledgeIsFrozenAtAdmission(t *testing.T) {
 	f := newPreferenceSetFixture(t)
-	enableKnowledge(t, f.home, 0)
+	enableKnowledge(t, f.home)
 	writePreferenceFile(t, f.home, "knowledge/shared.md", "---\nsource: user\nverified: 2026-10-01\nload: always\n---\nUser shared marker.\n")
 	writePreferenceFile(t, f.home, "projects/shop/knowledge/shared.md", "---\nsource: user\nverified: 2026-10-02\nload: always\n---\nWorkspace shared marker.\n")
 	project := store.Project{Name: "shop", Kind: store.ProjectKindWorkspace}

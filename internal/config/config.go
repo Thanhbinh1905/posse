@@ -154,8 +154,7 @@ func (c Config) MemberDeleteBranchOnMerge(name string) bool {
 
 // Knowledge controls curated User and Project knowledge (ADR 0032).
 type Knowledge struct {
-	Enabled     bool `toml:"enabled" json:"enabled"`
-	BudgetBytes int  `toml:"budget_bytes" json:"budget_bytes"`
+	Enabled bool `toml:"enabled" json:"enabled"`
 }
 
 const DefaultKnowledgeBudgetBytes = 8192
@@ -260,8 +259,8 @@ func ValidationIssues(home, projectName string) []error {
 			return []error{err}
 		}
 	}
-	_, issues := loadConfig(home, projectName)
-	return issues
+	cfg, issues := loadConfig(home, projectName)
+	return uniqueValidationErrors(append(issues, cfg.skillIssues()...))
 }
 
 func uniqueValidationErrors(issues []error) []error {
@@ -322,6 +321,9 @@ func loadConfig(home, projectName string) (Config, []error) {
 		slices.Sort(removed)
 		cfg.Warnings = append(cfg.Warnings, "ignored removed config keys: "+strings.Join(slices.Compact(removed), ", "))
 	}
+	for _, issue := range cfg.skillIssues() {
+		cfg.Warnings = append(cfg.Warnings, "skipped skill: "+issue.Error())
+	}
 	return cfg, uniqueValidationErrors(append(issues, cfg.ValidationIssues(projectName != "")...))
 }
 
@@ -369,7 +371,6 @@ func configFromMaps(globalPath string, global map[string]any, projectPath string
 		cfg.Files = append(cfg.Files, projectPath)
 	}
 	cfg.normalizeBuiltins()
-	cfg.ignoreRemovedSkills()
 	return cfg, nil
 }
 
@@ -434,7 +435,7 @@ func defaultMap() map[string]any {
 		"sandbox":         map[string]any{"confine": "auto"},
 		"ci_loop":         map[string]any{"max_fix_rounds": 3, "rerun_cancelled": 1, "flake_window": "168h"},
 		"lead":            map[string]any{"kind": "", "profiles": map[string]any{}},
-		"knowledge":       map[string]any{"enabled": true, "budget_bytes": DefaultKnowledgeBudgetBytes},
+		"knowledge":       map[string]any{"enabled": true},
 		"defaults": map[string]any{
 			"max_workers": 4, "dispatch_inheritance": "kind", "stall_after": "20m", "idle_after": "3m", "recovery_attempts": 3, "recovery_backoff": "5s", "delivery": "greenhouse",
 			"merge_method": "squash", "pr_poll": defaultPRPoll,
@@ -520,9 +521,6 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	}
 	if !oneOf(c.Defaults.DispatchInheritance, "kind", "lead_profile") {
 		add("defaults.dispatch_inheritance", "must be kind or lead_profile")
-	}
-	if c.Knowledge.BudgetBytes < 1 {
-		add("knowledge.budget_bytes", "must be positive")
 	}
 	if c.Defaults.RecoveryAttempts < 1 {
 		add("defaults.recovery_attempts", "must be positive")
@@ -626,7 +624,6 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	if c.Pool.KeepIdle < 0 {
 		add("pool.keep_idle", "cannot be negative")
 	}
-	issues = append(issues, c.skillIssues(file)...)
 	return uniqueValidationErrors(issues)
 }
 

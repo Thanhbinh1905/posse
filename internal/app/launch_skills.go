@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	setupassets "github.com/thanhbinh1905/posse/internal/setup"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -46,14 +45,12 @@ func roleSkillInputs(cfg config.Config, role string) ([]store.Input, error) {
 	for _, name := range setupassets.PlatformSkillNames() {
 		sources = append(sources, config.SkillSource{Name: name})
 	}
-	configured, err := cfg.RoleSkills(role)
-	if err != nil {
-		return nil, cli.Fail("config_invalid", "skills."+role+": "+err.Error())
-	}
+	configured, _ := cfg.RoleSkills(role)
 	var inputs []store.Input
 	for _, source := range append(sources, configured...) {
 		var data []byte
 		var assets []setupassets.SkillAsset
+		var err error
 		if source.Path == "" {
 			data, err = setupassets.Skill(source.Name)
 			if err == nil {
@@ -81,10 +78,7 @@ var briefSkillName = regexp.MustCompile(`posse-[a-z0-9-]*[a-z0-9]`)
 // briefSkillWarnings names each bundled skill the Brief text cites that the
 // role's skill snapshot will not hold.
 func briefSkillWarnings(cfg config.Config, role, text string) []any {
-	configured, err := cfg.RoleSkills(role)
-	if err != nil {
-		return nil
-	}
+	configured, dropped := cfg.RoleSkills(role)
 	loaded := map[string]bool{}
 	for _, name := range setupassets.PlatformSkillNames() {
 		loaded[name] = true
@@ -93,6 +87,9 @@ func briefSkillWarnings(cfg config.Config, role, text string) []any {
 		loaded[source.Name] = true
 	}
 	var warnings []any
+	if dropped != nil {
+		warnings = append(warnings, "skipped "+role+" skills: "+strings.ReplaceAll(dropped.Error(), "\n", "; "))
+	}
 	for _, name := range briefSkillName.FindAllString(text, -1) {
 		if !setupassets.IsSkill(name) || loaded[name] {
 			continue
