@@ -237,7 +237,7 @@ func (db *DB) AnswerDecision(ctx context.Context, projectID, id int64, answer, a
 	}
 	if decision.Kind == "question" {
 		body := fmt.Sprintf("Answer to your question (Decision #%d): %s", id, answer)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO messages(task_id,body,created_at,status,wait_for_idle) VALUES(?,?,?,'queued',1)`, decision.TaskID, body, at); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages(task_id,body,created_at,status,wait_for_idle) VALUES(?,?,?,'queued',0)`, decision.TaskID, body, at); err != nil {
 			return Decision{}, err
 		}
 	}

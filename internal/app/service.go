@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -518,29 +519,24 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 					runErr = observeLeadAgent(ctx, db, project, result.Snapshot)
 				}
 			}
-			if runErr == nil && options.watchObservation && !project.IsDown() {
-				runErr = s.raisePostureNotices(ctx, db, project, cfg)
-			}
 			if runErr != nil {
 				if store.IsOnlyBusy(runErr) {
 					if options.watchObservation {
 						return cfg, runErr
 					}
 					warnDeferredProjectObservation(ctx)
-				}
-				if !store.IsOnlyBusy(runErr) && !isHerdrUnavailable(runErr) {
+				} else if !isHerdrUnavailable(runErr) {
 					return cfg, herdrError(runErr)
 				}
 				skipped = runErr
 			} else {
 				herdrReady = true
+				count, failures := 0, make([]error, 1)
 				if options.watchObservation {
-					count, err := s.refillQueuedTasks(ctx, db, project, cfg, true)
+					count, failures[0] = s.refillQueuedTasks(ctx, db, project, cfg, true)
+					skipped = failures[0]
 					if options.admitted != nil {
-						*options.admitted = err == nil || count > 0
-					}
-					if err != nil {
-						return cfg, err
+						*options.admitted = failures[0] == nil || count > 0
 					}
 				}
 				fresh, err := db.ProjectByID(ctx, project.ID)
@@ -549,14 +545,18 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 				}
 				s.relabelProjectTabs(ctx, db, fresh)
 				if options.deliverMessages {
-					if err := s.deliverQueuedMessagesWithConfig(ctx, db, fresh, result.Snapshot, cfg); err != nil && !isHerdrUnavailable(err) {
-						return cfg, herdrError(err)
-					}
+					failures = append(failures, s.deliverQueuedMessagesWithConfig(ctx, db, fresh, result.Snapshot, cfg))
 				}
 				if options.watchObservation {
-					if err := s.reopenDoneWorkers(ctx, db, home, fresh, cfg); err != nil && !isHerdrUnavailable(err) {
-						return cfg, herdrError(err)
+					failures = append(failures, s.reopenDoneWorkers(ctx, db, home, fresh, cfg))
+					if !fresh.IsDown() {
+						failures = append(failures, s.raisePostureNotices(ctx, db, fresh, cfg))
 					}
+				}
+				if failed := slices.DeleteFunc(failures, func(err error) bool { return err == nil || isHerdrUnavailable(err) }); len(failed) > 0 {
+					return cfg, herdrError(failed[0])
+				}
+				if options.watchObservation {
 					lead, found := findAppPane(result.Snapshot.Panes, fresh.LeadPaneID, fresh.LeadLabel)
 					if !found || lead.Agent == "" {
 						observed, err := db.ProjectByID(ctx, project.ID)
