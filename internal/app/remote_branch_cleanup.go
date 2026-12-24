@@ -27,6 +27,13 @@ func deleteMergedRemoteBranch(ctx context.Context, project store.Project, task s
 	if err != nil {
 		return fail(fmt.Errorf("read %s: %w", task.PRURL, err))
 	}
+	heads, err := gitOutput(ctx, project.Root, "ls-remote", "--heads", "origin", "refs/heads/"+prBranch, "refs/heads/"+task.Branch)
+	if err != nil {
+		return fail(err)
+	}
+	if heads == "" {
+		return false, nil
+	}
 	if state != "MERGED" || head != headSHA {
 		return fail(fmt.Errorf("%s is %s at %s, not merged at %s", task.PRURL, state, head, headSHA))
 	}
@@ -38,10 +45,6 @@ func deleteMergedRemoteBranch(ctx context.Context, project store.Project, task s
 	defaultBranch, defaultKnown := strings.CutPrefix(symref, "ref: refs/heads/")
 	if !defaultKnown {
 		return fail(fmt.Errorf("origin HEAD does not name a default branch: %q", remoteHead))
-	}
-	heads, err := gitOutput(ctx, project.Root, "ls-remote", "--heads", "origin", "refs/heads/"+prBranch, "refs/heads/"+task.Branch)
-	if err != nil {
-		return fail(err)
 	}
 	for _, line := range strings.Split(heads, "\n") {
 		tip, ref, _ := strings.Cut(line, "\t")
