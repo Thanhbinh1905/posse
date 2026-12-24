@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
@@ -715,12 +717,19 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 			}
 			view["wait_reason"] = waitReason
 		}
-		view["plan"] = planSummary(plan)
-		brief, _, err := frozenTaskBrief(task, plan)
-		if err != nil {
-			return err
+		if parsed.Bool("full") {
+			readable, err := planWithTextInputs(plan)
+			if err != nil {
+				return err
+			}
+			view["plan"] = readable
+		} else {
+			brief, _, err := frozenTaskBrief(task, plan)
+			if err != nil {
+				return err
+			}
+			view["plan"], view["brief"] = planSummary(plan), string(brief)
 		}
-		view["brief"] = string(brief)
 	}
 	if taskNeedsUser(task) {
 		reason, err := taskFailureReason(ctx.Context, db, task)
@@ -998,6 +1007,30 @@ func noticeTaskName(ctx context.Context, db *store.DB, projectID, id int64) stri
 		return ""
 	}
 	return taskDisplayName(task)
+}
+
+// planWithTextInputs renders each frozen input as text; bytes that are not valid
+// UTF-8 stay base64 under bytes_base64.
+func planWithTextInputs(plan *store.Plan) (json.RawMessage, error) {
+	type textInput struct {
+		store.Input
+		Bytes  []byte `json:"bytes,omitempty"` // hides the embedded field
+		Text   string `json:"text,omitempty"`
+		Base64 []byte `json:"bytes_base64,omitempty"`
+	}
+	inputs := make([]textInput, len(plan.Inputs))
+	for i, input := range plan.Inputs {
+		inputs[i] = textInput{Input: input}
+		if utf8.Valid(input.Bytes) {
+			inputs[i].Text = string(input.Bytes)
+		} else {
+			inputs[i].Base64 = input.Bytes
+		}
+	}
+	return json.Marshal(struct {
+		*store.Plan
+		Inputs []textInput `json:"inputs"`
+	}{plan, inputs})
 }
 
 func taskNeedsUser(task store.Task) bool {
