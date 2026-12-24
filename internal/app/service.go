@@ -26,6 +26,7 @@ type Service struct {
 	Home                 string
 	Version              string
 	BuildRevision        string
+	BuildCommit          string
 	storeBusyTimeout     time.Duration
 	updateURL            string
 	updateClient         *http.Client
