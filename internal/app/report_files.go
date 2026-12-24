@@ -52,7 +52,7 @@ func safeAttachmentDestination(root, path string) error {
 const explicitAttachmentMaxBytes = 10 << 20
 
 func saveExplicitAttachments(task store.Task, home string, project store.Project, supplied []string) error {
-	worktree, err := filepath.Abs(task.WorktreePath)
+	worktree, err := filepath.EvalSymlinks(task.WorktreePath)
 	if err != nil {
 		return err
 	}
@@ -73,14 +73,14 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 		if err != nil {
 			return err
 		}
-		root, prefix := "", ""
-		for _, candidate := range []struct{ path, prefix string }{{worktree, ""}, {scratch, "scratch"}} {
-			if workspaceRelativePathWithin(candidate.path, path) {
-				root, prefix = candidate.path, candidate.prefix
-				break
-			}
+		if parent, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+			path = filepath.Join(parent, filepath.Base(path))
 		}
-		if root == "" {
+		root, prefix := worktree, ""
+		if !workspaceRelativePathWithin(root, path) {
+			root, prefix = scratch, "scratch"
+		}
+		if !workspaceRelativePathWithin(root, path) {
 			return fmt.Errorf("attachment must stay inside the Worker's worktree (Sandbox) or this Task's scratch directory")
 		}
 		relative, err := filepath.Rel(root, path)
