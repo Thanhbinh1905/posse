@@ -322,23 +322,15 @@ func (s *Service) changedLines(ctx context.Context, tasks []store.Task) map[stri
 		head := cmp.Or(task.GatedSHA, "HEAD")
 		diff, err := gitOutput(ctx, task.WorktreePath, "diff", "--numstat", task.BaseRef+"..."+head)
 		if err != nil || diff == "" {
-			// The target holds the branch itself after a fast-forward or a merge
-			// commit. Its own commits start at the last rebase or the first commit.
-			reflog, _ := gitOutput(ctx, task.WorktreePath, "log", "--walk-reflogs", "--format=%H %gs", "HEAD")
-			start, own := "", false
-			for entry := range strings.Lines(reflog) {
-				commit, action, _ := strings.Cut(entry, " ")
-				rebased := strings.Contains(action, "(start)")
-				if rebased || own {
-					start = commit
-				}
-				if rebased {
+			// A fast-forward or a merge commit put the branch itself in the target.
+			// The reflog of the target has the last commit without it.
+			diff = ""
+			reflog, _ := gitOutput(ctx, task.WorktreePath, "log", "--walk-reflogs", "--format=%H", task.BaseRef)
+			for _, before := range strings.Fields(reflog) {
+				if !gitAncestor(ctx, task.WorktreePath, head, before) {
+					diff, err = gitOutput(ctx, task.WorktreePath, "diff", "--numstat", before+"..."+head)
 					break
 				}
-				own = strings.HasPrefix(action, "commit") || strings.HasPrefix(action, "cherry-pick")
-			}
-			if diff = ""; start != "" {
-				diff, err = gitOutput(ctx, task.WorktreePath, "log", "--first-parent", "--no-merges", "--numstat", "--format=", start+".."+head)
 			}
 		}
 		incomplete = incomplete || err != nil || diff == ""
