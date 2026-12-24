@@ -259,8 +259,8 @@ func ValidationIssues(home, projectName string) []error {
 			return []error{err}
 		}
 	}
-	_, issues := loadConfig(home, projectName)
-	return issues
+	cfg, issues := loadConfig(home, projectName)
+	return uniqueValidationErrors(append(issues, cfg.skillIssues()...))
 }
 
 func uniqueValidationErrors(issues []error) []error {
@@ -321,6 +321,9 @@ func loadConfig(home, projectName string) (Config, []error) {
 		slices.Sort(removed)
 		cfg.Warnings = append(cfg.Warnings, "ignored removed config keys: "+strings.Join(slices.Compact(removed), ", "))
 	}
+	for _, issue := range cfg.skillIssues() {
+		cfg.Warnings = append(cfg.Warnings, "skipped skill: "+issue.Error())
+	}
 	return cfg, uniqueValidationErrors(append(issues, cfg.ValidationIssues(projectName != "")...))
 }
 
@@ -368,7 +371,6 @@ func configFromMaps(globalPath string, global map[string]any, projectPath string
 		cfg.Files = append(cfg.Files, projectPath)
 	}
 	cfg.normalizeBuiltins()
-	cfg.ignoreRemovedSkills()
 	return cfg, nil
 }
 
@@ -622,7 +624,6 @@ func (c Config) ValidationIssues(projectFile bool) []error {
 	if c.Pool.KeepIdle < 0 {
 		add("pool.keep_idle", "cannot be negative")
 	}
-	issues = append(issues, c.skillIssues(file)...)
 	return uniqueValidationErrors(issues)
 }
 
