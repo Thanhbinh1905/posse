@@ -525,8 +525,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 						return cfg, runErr
 					}
 					warnDeferredProjectObservation(ctx)
-				}
-				if !store.IsOnlyBusy(runErr) && !isHerdrUnavailable(runErr) {
+				} else if !isHerdrUnavailable(runErr) {
 					return cfg, herdrError(runErr)
 				}
 				skipped = runErr
@@ -535,6 +534,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 				count, failures := 0, make([]error, 1)
 				if options.watchObservation {
 					count, failures[0] = s.refillQueuedTasks(ctx, db, project, cfg, true)
+					skipped = failures[0]
 					if options.admitted != nil {
 						*options.admitted = failures[0] == nil || count > 0
 					}
@@ -553,8 +553,8 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 						failures = append(failures, s.raisePostureNotices(ctx, db, fresh, cfg))
 					}
 				}
-				if err := errors.Join(slices.DeleteFunc(failures, isHerdrUnavailable)...); err != nil {
-					return cfg, herdrError(err)
+				if failed := slices.DeleteFunc(failures, func(err error) bool { return err == nil || isHerdrUnavailable(err) }); len(failed) > 0 {
+					return cfg, herdrError(failed[0])
 				}
 				if options.watchObservation {
 					lead, found := findAppPane(result.Snapshot.Panes, fresh.LeadPaneID, fresh.LeadLabel)
