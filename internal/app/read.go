@@ -305,7 +305,7 @@ func (s *Service) printProjectHome(ctx *axi.Context, db *store.DB, project store
 		result = axi.Object{{Key: "project", Value: project.Name}, {Key: "watch", Value: watchRow(home, project)}, {Key: "tasks", Value: active}, {Key: "needs_you", Value: attention}, {Key: "undelivered_notices", Value: pending}, {Key: "next_action", Value: help[0]}}
 	}
 	if project.IsParked() {
-		result = append(result, axi.Field{Key: "project_state", Value: "parked"}, axi.Field{Key: "reason", Value: projectParkReason()})
+		result = append(result, axi.Field{Key: "project_state", Value: "parked"}, axi.Field{Key: "reason", Value: parkReason(project)})
 	}
 	update, _ := s.availableUpdate(ctx.Context, db, &project)
 	gaps, err := s.readiness(ctx.Context, db, project, cfg)
@@ -341,7 +341,7 @@ func summarizeHomeProject(ctx context.Context, project store.Project, cfg config
 		{Key: "lead", Value: leadStatus},
 	}
 	if project.IsParked() {
-		row = append(row, axi.Field{Key: "reason", Value: projectParkReason()})
+		row = append(row, axi.Field{Key: "reason", Value: parkReason(project)})
 	}
 	return row
 }
@@ -416,7 +416,7 @@ func summarizeProject(ctx context.Context, project store.Project, cfg config.Con
 	}
 	summary := projectSummary{Name: project.Name, Mode: projectMergeMode(ctx, project, cfg), Autonomy: "review=" + autonomy.Review + " merge=" + autonomy.Merge, Lead: lead, OpenTasks: len(tasks), Tasks: rows, OpenNotices: noticeCount}
 	if project.IsParked() {
-		summary.Reason = projectParkReason()
+		summary.Reason = parkReason(project)
 	}
 	return summary
 }
