@@ -26,7 +26,7 @@ func (s *Service) RunEvent(input io.Reader, args []string) int {
 	} else {
 		raw, _ = io.ReadAll(io.LimitReader(input, 4<<20))
 	}
-	kind, skill := harness.Map(source, name, raw)
+	kind, skills := harness.Map(source, name, raw)
 	pane := os.Getenv("HERDR_PANE_ID")
 	if source == "herdr" {
 		var event struct {
@@ -66,6 +66,8 @@ func (s *Service) RunEvent(input io.Reader, args []string) int {
 			return 0
 		}
 	}
-	_ = db.RecordHarnessEvent(ctx, source, kind, skill, project, task, pane, payload)
+	for _, skill := range append(skills, "")[:max(1, len(skills))] {
+		_ = db.RecordHarnessEvent(ctx, source, kind, skill, project, task, pane, payload)
+	}
 	return 0
 }
