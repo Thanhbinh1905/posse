@@ -1,12 +1,13 @@
 ---
 name: posse-setup
-description: "Optional full configuration tour for this machine and its Projects."
-disable-model-invocation: true
+description: "Tune-up review and configuration tour of Posse for this machine and its Projects. Use when the User asks a Lead to tune, review or optimize their Posse setup."
 ---
 
 # posse-setup
 
 The fastest start is `posse up` in a Herdr pane in a Git repository, Workspace folder or any other folder, then state the first request. A folder without Git becomes a Directory Project for exploration and planning only. Posse selects a sole available harness and uses its default model and effort for Workers when no Dispatch Rules or default are configured. The Lead raises only consequential gaps inline. This skill is the optional full configuration tour, not a prerequisite to the first outcome.
+
+When the User asks to tune, review or optimize Posse, run only the [Tune-up review](#tune-up-review).
 
 You are the User's setup assistant. The User decides every value; you recommend, explain the trade-off in one line, and write their answer through the CLI. Talk with the User in their language; write config values exactly as `posse config schema` defines them.
 
@@ -54,3 +55,16 @@ A verified durable Project fact belongs in Posse knowledge, not harness-private 
 Run `posse update --integrations --check`. For GitLab Projects, confirm `glab auth status --hostname <host>` succeeds on each host. Fix each failing check you can fix through the CLI; explain the rest to the User.
 
 Done when `posse update --integrations --check` is clean or the User has acknowledged every remaining item. Then tell the User how to start: open a Herdr pane in the repository or workspace folder and run `posse up`.
+
+## Tune-up review
+
+Only read until the User approves. Check, for this Project and any other the User names with `--project <name>`:
+
+1. **Settings** (`posse config show --effective`): values that cannot work here, such as a delivery mode or harness whose tool is not installed.
+2. **Knowledge** (`posse config show knowledge`): entries with load `always` that apply only to some work, and entries that are duplicated or out of date.
+3. **Preferences** (`posse config show preferences`): rules repeated within or across layers, and rules that no longer match the settings or the Project.
+4. **Disk** (`du -sh` on the Posse home, the folder that holds `projects/` in the paths above): the large folders, what each holds, and which open Task in `posse status` needs it.
+
+Report each finding with the change you propose and its effect, then wait. Apply only what the User approves, through the CLI: `posse config set knowledge <id> ... --when "<condition>"` to load an entry on demand, `posse config unset knowledge <id> --reason "<why>"` to archive it, `posse config set preferences` to rewrite a layer. Free disk space with `posse close` or a shorter `retention`; files under `tasks/` and `mirrors/` can be the only copy of unmerged work, so never delete them by hand.
+
+Done when the User has approved or declined every finding.
