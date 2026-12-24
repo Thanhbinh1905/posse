@@ -186,7 +186,7 @@ func shellSkills(command, dir string) (skills []string) {
 			pattern := name == "sed" || name == "rg" || name == "awk"
 			for _, arg := range args[1:] {
 				switch {
-				case (name == "sed" || name == "awk") && strings.HasPrefix(arg, "-") && (strings.HasPrefix(arg, "--in-place") || !strings.HasPrefix(arg, "--") && strings.Contains(arg, "i")):
+				case (name == "sed" || name == "awk") && strings.HasPrefix(arg, "-") && (strings.HasPrefix(arg, "--in-place") || strings.HasPrefix(strings.TrimLeft(arg[1:], "nErsz"), "i")):
 					return true
 				case strings.HasPrefix(arg, "-"):
 				case pattern:
