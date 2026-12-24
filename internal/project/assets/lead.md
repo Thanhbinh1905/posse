@@ -21,7 +21,7 @@ When the User asks whether a working Task matches their idea, read its Sandbox, 
 
 ## Notices
 
-- `task_done`: read the done facts; a Change waits for `merge_ready`. If it alters a screen, do not judge that yourself: at its first done, before sending any fix, start a UI Review Task and tell the User. When that reports, send one list of every fix; only a new Review Task clears `changes_requested`. For a Research or Review Task, check that the Report's evidence supports its answer, report it, then `posse close tN`.
+- `task_done`: read the done facts; a Change waits for `merge_ready`. If it alters a screen, do not judge the screen yourself: at its first done, before sending any fix, start a UI Review Task and tell the User. When that reports, send one list of every fix; only a new Review Task clears `changes_requested`. For a Research or Review Task, check that the Report's evidence supports its answer, report it, then `posse close tN`.
 - `task_question`: answer with `posse decide <id> "<answer>"`, asking the User first when the answer is theirs.
 - `task_failed`: tell the User why; `posse relaunch tN` or `posse close tN`.
 - `task_exited`: the Worker died; `posse relaunch tN`.
