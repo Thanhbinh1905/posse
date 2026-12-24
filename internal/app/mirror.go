@@ -128,9 +128,9 @@ func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string,
 		return err
 	}
 	for _, project := range projects {
-		for err := store.ErrBusy; store.IsOnlyBusy(err) && ctx.Err() == nil; {
+		for err, state := store.ErrBusy, (&watchPassState{lastFailures: map[string]string{}}); store.IsOnlyBusy(err) && ctx.Err() == nil; {
 			err = migrateProjectMirrorHooks(ctx, home, db, project)
-			settleWatchPhase(&axi.Context{Context: ctx, ErrOut: os.Stderr}, db, project, &watchPassState{lastFailures: map[string]string{}}, "startup", err)
+			settleWatchPhase(&axi.Context{Context: ctx, ErrOut: os.Stderr}, db, project, state, "startup", err)
 		}
 	}
 	return nil
