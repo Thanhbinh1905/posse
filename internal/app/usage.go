@@ -79,6 +79,7 @@ type sessionRequest struct {
 // request once, however many lines or copied files repeat it.
 type sessionScan struct {
 	since      string
+	until      string
 	requests   map[string]sessionRequest
 	files      int
 	fresh      int
@@ -154,6 +155,9 @@ func (scan *sessionScan) file(ctx context.Context, path string, cwds []string) e
 }
 
 func (scan *sessionScan) add(at, key, model string, t sessionTokens, compactions int64) {
+	if at >= scan.until {
+		return
+	}
 	usage := tokenUsage{
 		Input:     t.Input + t.InputTokens - t.CodexRead - t.CodexWrite,
 		CacheRead: t.CacheRead + t.ClaudeRead + t.CodexRead, CacheWrite: t.CacheWrite + t.ClaudeWrite + t.CodexWrite,
@@ -203,8 +207,8 @@ func (scan *sessionScan) rows(version, model string) []any {
 	return rows
 }
 
-func newSessionScan(since int64) *sessionScan {
-	return &sessionScan{since: time.UnixMilli(since).UTC().Format(sessionTimeForm), requests: map[string]sessionRequest{}}
+func newSessionScan(since int64, until time.Time) *sessionScan {
+	return &sessionScan{since: time.UnixMilli(since).UTC().Format(sessionTimeForm), until: until.UTC().Format(sessionTimeForm), requests: map[string]sessionRequest{}}
 }
 
 func userSessions(kind string) string {
@@ -220,7 +224,7 @@ func (s *Service) saveTaskUsage(ctx context.Context, db *store.DB, home string, 
 	if err != nil {
 		return err
 	}
-	scan := newSessionScan(last)
+	scan := newSessionScan(last, now)
 	limited, cancel := context.WithTimeout(ctx, taskUsageTimeout)
 	defer cancel()
 	state := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "harness-home", "state")
@@ -236,8 +240,18 @@ func (s *Service) saveTaskUsage(ctx context.Context, db *store.DB, home string, 
 		return nil
 	}
 	rows := map[string][]any{"usage": scan.rows(s.currentVersion(), cmp.Or(task.Model, "unknown"))}
-	if last == 0 && task.Merged() {
-		rows["changed_lines"] = []any{s.changedLines(ctx, db, project, task)}
+	if last == 0 {
+		limited, cancel := context.WithTimeout(ctx, taskUsageTimeout)
+		defer cancel()
+		repositories := taskRepositories(limited, db, project, task)
+		if task.Merged() {
+			rows["changed_lines"] = []any{s.changedLines(limited, repositories)}
+		}
+		for _, repository := range repositories {
+			if repository.MergeMode == "greenhouse" {
+				rows["greenhouse_usage"] = append(rows["greenhouse_usage"], s.greenhouseUsage(limited, repository)...)
+			}
+		}
 	}
 	return db.RecordUsage(ctx, now, project.ID, task.ID, rows)
 }
@@ -254,7 +268,7 @@ func (s *Service) saveLeadUsage(ctx context.Context, db *store.DB, project store
 	if err != nil {
 		return err
 	}
-	scan := newSessionScan(last)
+	scan := newSessionScan(last, now)
 	limited, cancel := context.WithTimeout(ctx, leadUsageTimeout)
 	defer cancel()
 	for kind := range harnessLayouts {
@@ -274,30 +288,58 @@ func (s *Service) saveLeadUsage(ctx context.Context, db *store.DB, project store
 	return db.RecordUsage(ctx, now, project.ID, 0, map[string][]any{"usage": scan.rows(s.currentVersion(), "unknown")})
 }
 
-func (s *Service) changedLines(ctx context.Context, db *store.DB, project store.Project, task store.Task) map[string]any {
-	tasks := []store.Task{task}
-	if project.Kind == store.ProjectKindWorkspace {
-		tasks = nil
-		members, err := workspaceMembers(ctx, db, project, task)
-		if err != nil {
-			members = nil
-		}
-		for _, member := range members {
-			if member.repo.State == store.TaskRepoMerged {
-				tasks = append(tasks, member.task)
-			}
-		}
+func taskRepositories(ctx context.Context, db *store.DB, project store.Project, task store.Task) []store.Task {
+	if project.Kind != store.ProjectKindWorkspace {
+		return []store.Task{task}
 	}
+	members, _ := workspaceMembers(ctx, db, project, task)
+	tasks := make([]store.Task, 0, len(members))
+	for _, member := range members {
+		tasks = append(tasks, member.task)
+	}
+	return tasks
+}
+
+// greenhouseUsage lists the model attempts of the latest Greenhouse run.
+func (s *Service) greenhouseUsage(ctx context.Context, task store.Task) []any {
+	run, err := s.readGreenhouseRun(ctx, task.WorktreePath, "")
+	if err != nil {
+		return []any{usageRow{Version: s.currentVersion(), Model: "unknown", Incomplete: true}}
+	}
+	var rows []any
+	for _, attempt := range run.attempts {
+		rows = append(rows, map[string]any{"version": s.currentVersion(), "model": cmp.Or(attempt.Model, attempt.Backend), "tokens": attempt.Usage, "incomplete": attempt.Usage == nil})
+	}
+	return rows
+}
+
+func (s *Service) changedLines(ctx context.Context, tasks []store.Task) map[string]any {
 	added, deleted, incomplete := 0, 0, len(tasks) == 0
 	for _, task := range tasks {
+		if task.MergedRef == "" {
+			continue
+		}
 		head := cmp.Or(task.GatedSHA, "HEAD")
 		diff, err := gitOutput(ctx, task.WorktreePath, "diff", "--numstat", task.BaseRef+"..."+head)
 		if err != nil || diff == "" {
 			// The target holds the branch itself after a fast-forward or a merge
-			// commit. The first commit of the Sandbox is then its start.
-			visited, _ := gitOutput(ctx, task.WorktreePath, "log", "--walk-reflogs", "--format=%H", "HEAD")
-			start := visited[strings.LastIndex(visited, "\n")+1:]
-			diff, err = gitOutput(ctx, task.WorktreePath, "log", "--first-parent", "--no-merges", "--numstat", "--format=", start+".."+head)
+			// commit. Its own commits start at the last rebase or the first commit.
+			reflog, _ := gitOutput(ctx, task.WorktreePath, "log", "--walk-reflogs", "--format=%H %gs", "HEAD")
+			start, own := "", false
+			for entry := range strings.Lines(reflog) {
+				commit, action, _ := strings.Cut(entry, " ")
+				rebased := strings.Contains(action, "(start)")
+				if rebased || own {
+					start = commit
+				}
+				if rebased {
+					break
+				}
+				own = strings.HasPrefix(action, "commit") || strings.HasPrefix(action, "cherry-pick")
+			}
+			if diff = ""; start != "" {
+				diff, err = gitOutput(ctx, task.WorktreePath, "log", "--first-parent", "--no-merges", "--numstat", "--format=", start+".."+head)
+			}
 		}
 		incomplete = incomplete || err != nil || diff == ""
 		for line := range strings.Lines(diff) {

@@ -18,6 +18,19 @@ type greenhouseRun struct {
 	ready, active, prepared                          bool
 	id, prURL, state, workerStep, nextStep, findings string
 	status, autoResumeAt                             string
+	attempts                                         []greenhouseAttempt
+}
+
+type greenhouseAttempt struct {
+	Backend string `json:"backend"`
+	Model   string `json:"model"`
+	Usage   *struct {
+		Input      int64 `json:"input_tokens"`
+		CacheRead  int64 `json:"cached_input_tokens"`
+		CacheWrite int64 `json:"cache_write_tokens"`
+		Output     int64 `json:"output_tokens"`
+		Requests   int64 `json:"model_calls"`
+	} `json:"usage"`
 }
 
 const (
@@ -66,9 +79,10 @@ func (s *Service) readGreenhouseRun(ctx context.Context, worktree, head string) 
 		} `json:"decision"`
 		RunID string `json:"run_id"`
 		Run   *struct {
-			Status    string `json:"status"`
-			Stage     string `json:"stage"`
-			Candidate string `json:"candidate"`
+			Attempts  []greenhouseAttempt `json:"attempts"`
+			Status    string              `json:"status"`
+			Stage     string              `json:"stage"`
+			Candidate string              `json:"candidate"`
 			Submitted struct {
 				Head string `json:"head"`
 			} `json:"submitted"`
@@ -120,7 +134,7 @@ func (s *Service) readGreenhouseRun(ctx context.Context, worktree, head string) 
 	}
 	run, pipeline := *inspected.Run, inspected.Run.Pipeline
 	result := greenhouseRun{
-		id: inspected.RunID, status: run.Status, autoResumeAt: run.Pause.AutoResumeAt,
+		id: inspected.RunID, attempts: run.Attempts, status: run.Status, autoResumeAt: run.Pause.AutoResumeAt,
 		active:   slices.Contains([]string{"running", "cancelling", "writing"}, run.Status) || automaticResumePlanned(run.Pause.AutoResumeAt),
 		prepared: len(pipeline.Stages) > 0,
 	}

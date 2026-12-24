@@ -36,7 +36,7 @@ func (db *DB) RecordUsage(ctx context.Context, at time.Time, projectID, taskID i
 func (db *DB) TaskUsage(ctx context.Context, taskID int64) (map[string][]json.RawMessage, error) {
 	var data []byte
 	err := db.QueryRowContext(ctx, `SELECT json_group_object(kind,json(rows)) FROM (SELECT kind,json_group_array(json(data_json)) AS rows
- FROM events WHERE task_id=? AND kind IN ('usage','changed_lines') GROUP BY kind)`, taskID).Scan(&data)
+ FROM events WHERE task_id=? AND kind IN ('usage','greenhouse_usage','changed_lines') GROUP BY kind)`, taskID).Scan(&data)
 	if err != nil {
 		return nil, err
 	}
