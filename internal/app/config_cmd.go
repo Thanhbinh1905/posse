@@ -278,7 +278,7 @@ func validateConfigContents(ctx context.Context, db *store.DB, home, projectName
 			if scope == projectName {
 				ownKeys = append(ownKeys, key)
 				if own == nil {
-					invalid.File = config.ConfigPath(home, projectName)
+					invalid.File = home + strings.TrimPrefix(invalid.File, stagingHome)
 					own = invalid
 				}
 			} else if !slices.Contains(ownKeys, key) || values[table] != nil && invalid.File != config.ConfigPath(stagingHome, "") {
