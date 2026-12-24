@@ -125,47 +125,38 @@ func TestAnswerReachesWorkingWorkerAndDeliveredMessageIsNotStuck(t *testing.T) {
 	stopBackgroundWatch(t, f.prLifecycleFixture)
 	f.ok(t, f.repo, f.env, "config", "set", "stall_after", "4s")
 	task := f.start(t, "t1", "change", "")
-	report := func(state string) {
+	pass := func(state string) {
 		t.Helper()
 		cmd := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "claude", "--state", state)
 		cmd.Env = f.env
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("report %s: %v\n%s", state, err, out)
 		}
+		runWatchPass(t, f.binary, f.repo, f.leadEnv)
 	}
-	status := func(like string) (got string) {
+	// count is the number of delivered messages minus 100 for each message_delivery Notice.
+	count := func() (n int) {
 		t.Helper()
 		f.withDB(t, func(db *store.DB, _ store.Project) {
-			if err := db.QueryRowContext(context.Background(), `SELECT status FROM messages WHERE body LIKE ?`, like).Scan(&got); err != nil {
+			if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM messages WHERE status='delivered')-100*(SELECT COUNT(*) FROM inbox WHERE json_extract(data_json,'$.posture')='message_delivery')`).Scan(&n); err != nil {
 				t.Fatal(err)
 			}
 		})
-		return got
+		return n
 	}
-	report("working")
 	f.ok(t, task.Worktree, f.workerEnv(t, task), "signal", "ask", "Which file?")
-	report("working")
 	f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(f.pendingDecision(t, "question").ID, 10), "answer.txt")
-	runWatchPass(t, f.binary, f.repo, f.leadEnv)
-	if got := status("Answer to your question%"); got != "delivered" {
-		t.Errorf("answer to a working Worker is %q after a pass, want delivered", got)
+	if pass("working"); count() != 1 {
+		t.Fatalf("answer to a working Worker was not delivered: %d", count())
 	}
-	f.withDB(t, func(db *store.DB, project store.Project) {
-		if _, err := db.ExecContext(context.Background(), `INSERT INTO messages(task_id,body,created_at,status,wait_for_idle) SELECT id,'Overdue',?,'queued',1 FROM tasks WHERE project_id=? AND seq=1`, time.Now().Add(-time.Minute).UnixMilli(), project.ID); err != nil {
-			t.Fatal(err)
-		}
-	})
-	report("idle")
-	runWatchPass(t, f.binary, f.repo, f.leadEnv)
 	f.withDB(t, func(db *store.DB, _ store.Project) {
-		var notices int
-		if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM inbox WHERE json_extract(data_json,'$.posture')='message_delivery'`).Scan(&notices); err != nil {
+		if _, err := db.Exec(`INSERT INTO messages(task_id,body,created_at,status,wait_for_idle) SELECT id,'Overdue',1,'queued',1 FROM tasks`); err != nil {
 			t.Fatal(err)
 		}
-		if got := status("Overdue"); got != "delivered" || notices != 0 {
-			t.Errorf("overdue message is %q with %d task_stuck Notices, want delivered with none", got, notices)
-		}
 	})
+	if pass("idle"); count() != 2 {
+		t.Fatalf("overdue message delivered in this pass: count %d, want 2 and no Notice", count())
+	}
 }
 
 func findPane(snapshot herdr.Snapshot, paneID, marker string) (herdr.Pane, bool) {
