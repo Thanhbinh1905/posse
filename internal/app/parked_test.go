@@ -12,29 +12,6 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-func TestProjectParksOnlyAfterMissingLeadGraceWithNoActiveWorkers(t *testing.T) {
-	started := time.UnixMilli(1_000)
-	project := store.Project{LeadAbsentSince: started.UnixMilli()}
-	grace := time.Hour
-
-	for _, test := range []struct {
-		name       string
-		now        time.Time
-		tasks      []store.Task
-		wantParked bool
-	}{
-		{name: "during grace", now: started.Add(grace - time.Millisecond)},
-		{name: "active Worker", now: started.Add(grace), tasks: []store.Task{{State: store.StateActive}}},
-		{name: "grace elapsed", now: started.Add(grace), tasks: []store.Task{{State: store.StateActive, Declared: "done"}}, wantParked: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := projectReadyToPark(project, test.tasks, test.now, grace); got != test.wantParked {
-				t.Fatalf("projectReadyToPark() = %t, want %t", got, test.wantParked)
-			}
-		})
-	}
-}
-
 func TestWatchParksAbandonedProjectWithoutChangingTasksOrNotices(t *testing.T) {
 	fixture := newStartFixture(t)
 	ctx := context.Background()

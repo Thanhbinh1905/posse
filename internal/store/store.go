@@ -2404,12 +2404,12 @@ func (db *DB) UpdateProjectStatus(ctx context.Context, projectID int64, status s
 	return nil
 }
 
-func (db *DB) ParkProjectIfIdle(ctx context.Context, project Project, now time.Time, grace time.Duration) (bool, error) {
+func (db *DB) ParkProjectIfIdle(ctx context.Context, project Project, now time.Time, grace time.Duration, folderGone bool) (bool, error) {
 	cutoff := now.Add(-grace).UnixMilli()
 	result, err := db.ExecContext(ctx, `UPDATE projects SET status='parked'
-		WHERE id=? AND status<>'parked' AND down_at=0 AND lead_pane_id=? AND lead_absent_since=? AND lead_absent_since>0 AND lead_absent_since<=?
+		WHERE id=? AND status<>'parked' AND down_at=0 AND (? OR lead_pane_id=? AND lead_absent_since=? AND lead_absent_since>0 AND lead_absent_since<=?)
 		AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.project_id=projects.id AND (t.state='active' AND NOT (`+taskMergedSQL+`) AND `+currentDeclarationSQL+`='' OR t.agent_status='working'))`,
-		project.ID, project.LeadPaneID, project.LeadAbsentSince, cutoff)
+		project.ID, folderGone, project.LeadPaneID, project.LeadAbsentSince, cutoff)
 	if err != nil {
 		return false, err
 	}

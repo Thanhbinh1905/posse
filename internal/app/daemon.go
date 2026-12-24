@@ -146,8 +146,11 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 				} else if actionErr == nil {
 					state.startResumed = true
 				}
-				if err := s.wakeLead(passContext, db, project, state); err != nil {
-					logf("Lead wake failed for %s: %v", project.Name, err)
+				err := s.wakeLead(passContext, db, project, state)
+				if failure := fmt.Sprint(err); failure != state.wakeFailure {
+					if state.wakeFailure = failure; err != nil {
+						logf("Lead wake failed for %s: %v", project.Name, err)
+					}
 				}
 				if !requested && time.Now().Before(state.nextIdlePass) {
 					if needed, err := db.ProjectNeedsPass(passContext, project.ID); err == nil && !needed {
