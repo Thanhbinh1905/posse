@@ -6,6 +6,9 @@ Rerun:
 """
 import collections, json, os, re, sqlite3, statistics, sys
 
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__)
+    sys.exit(0)
 db = sqlite3.connect(sys.argv[1] if len(sys.argv) > 1 else "db/posse.db")
 proj = sys.argv[2] if len(sys.argv) > 2 else "posse"
 q = lambda s, *a: db.execute(s, a).fetchall()

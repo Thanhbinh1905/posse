@@ -52,8 +52,7 @@ func StoredProfile(cfg config.Config, name, rule string) (config.Profile, bool) 
 }
 
 // Precedence is the order Resolve applies. It is the only definition of
-// dispatch precedence; `posse config show --effective` prints it and
-// docs/spec.md section 11 documents it.
+// dispatch precedence; `posse config show --effective` prints it.
 var Precedence = []string{
 	"1. --profile <name> wins.",
 	"2. For a Review Task, review_loop.profile.",
