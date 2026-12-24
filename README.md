@@ -56,6 +56,14 @@ Run `posse up` from a shell pane, not a live Worker pane. Posse refuses to start
 
 To create the workspace from a Herdr shell instead, run `herdr workspace create --cwd /path/to/your/repository --focus`. Then run `posse up` in a shell in the new workspace. `posse down` refuses while Tasks remain and names each one with what it waits for.
 
+## Tune your setup
+
+Once you have used Posse for a while, ask the Lead to look over your setup:
+
+> Tune Posse on this machine.
+
+It checks your settings, knowledge notes, preferences and the disk space Posse uses, then suggests changes. Nothing is changed or deleted until you approve it.
+
 ## Projects and Herdr workspaces
 
 Each Project has its Lead in its own Herdr workspace, and each Worker gets a separate workspace listed under the Lead's. To work on another Project, create another workspace, not another tab or pane.
