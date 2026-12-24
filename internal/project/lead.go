@@ -11,6 +11,9 @@ import (
 //go:embed assets/lead.md
 var leadTemplate string
 
+//go:embed assets/delegation.md
+var Delegation string
+
 const fallbackWake = " If Posse types `[posse] <n> items: run posse inbox`, run `posse inbox` and handle what it prints."
 
 var wakes = map[string]string{
@@ -35,6 +38,7 @@ func LeadInstructions(lead Lead) string {
 		"{{project}}", lead.Project,
 		"{{identity}}", lead.Identity,
 		"{{language}}", lead.Language,
+		"{{delegation}}", strings.TrimSpace(Delegation),
 		"{{wake}}", wakes[lead.Delivery]+fallbackWake,
 	).Replace(leadTemplate)
 }

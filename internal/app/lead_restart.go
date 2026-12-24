@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/herdr"
+	posseproject "github.com/thanhbinh1905/posse/internal/project"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -66,6 +68,7 @@ func printLeadContext(ctx *axi.Context, role, project string) error {
 		{Key: "role", Value: role},
 		{Key: "project", Value: project},
 		{Key: "next", Value: "Run `posse up --instructions` to read the Lead protocol and continue"},
+		{Key: "delegation", Value: strings.TrimSpace(posseproject.Delegation)},
 	})
 	return nil
 }
@@ -113,12 +116,7 @@ func (s *Service) recordedLeadIsLive(ctx context.Context, paneID string) bool {
 	if err != nil {
 		return false
 	}
-	for _, pane := range snapshot.Panes {
-		if pane.PaneID == paneID && hasLiveAgent(pane) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(snapshot.Panes, func(pane herdr.Pane) bool { return pane.PaneID == paneID && hasLiveAgent(pane) })
 }
 
 func recoverableTask(task store.Task) bool {
@@ -152,7 +150,7 @@ func (s *Service) stopLeadAgent(ctx context.Context, paneID, agent string) error
 	} else {
 		return nil
 	}
-	return s.waitLeadShell(ctx, paneID)
+	return s.waitLeadShellFor(ctx, paneID, 10*time.Second)
 }
 
 func leadExitCommand(agent string) string {
@@ -164,10 +162,6 @@ func leadExitCommand(agent string) string {
 	default:
 		return ""
 	}
-}
-
-func (s *Service) waitLeadShell(ctx context.Context, paneID string) error {
-	return s.waitLeadShellFor(ctx, paneID, 10*time.Second)
 }
 
 func (s *Service) waitLeadShellFor(ctx context.Context, paneID string, timeout time.Duration) error {
