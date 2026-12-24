@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"os"
@@ -48,17 +49,11 @@ func Install(root, binary, source string, args []string) ([]string, error) {
 			return append(args, "--enable", "hooks", "--dangerously-bypass-hook-trust"), nil
 		}
 		data, _ := json.Marshal(map[string]any{"hooks": hooks})
-		if err := os.MkdirAll(filepath.Join(root, "hooks"), 0700); err != nil {
-			return nil, err
-		}
-		if err := os.MkdirAll(filepath.Join(root, ".claude-plugin"), 0700); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(filepath.Join(root, ".claude-plugin", "plugin.json"), []byte(`{"name":"posse-events","version":"1.0.0"}`), 0600); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(filepath.Join(root, "hooks", "hooks.json"), data, 0600); err != nil {
-			return nil, err
+		for file, content := range map[string][]byte{".claude-plugin/plugin.json": []byte(`{"name":"posse-events","version":"1.0.0"}`), "hooks/hooks.json": data} {
+			file = filepath.Join(root, file)
+			if err := cmp.Or(os.MkdirAll(filepath.Dir(file), 0700), os.WriteFile(file, content, 0600)); err != nil {
+				return nil, err
+			}
 		}
 		return append(args, "--plugin-dir", root), nil
 	}

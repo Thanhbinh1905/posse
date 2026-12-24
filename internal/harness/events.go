@@ -1,122 +1,100 @@
 package harness
 
 import (
+	"cmp"
 	"encoding/json"
-	"path/filepath"
+	"io"
+	"path"
 	"regexp"
 	"strings"
 	"time"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
 )
 
+// eventKinds holds the native events whose name alone gives the kind.
+var eventKinds = map[string]string{
+	"claude UserPromptSubmit": "turn_start", "claude Stop": "turn_end", "claude PermissionRequest": "approval_wait", "claude SessionEnd": "exit",
+	"pi agent_start": "turn_start", "pi agent_settled": "turn_end", "pi ui_prompt_start": "approval_wait", "pi session_shutdown": "exit",
+	"opencode session.idle": "turn_end", "opencode permission.asked": "approval_wait", "opencode question.asked": "approval_wait",
+	"opencode server.instance.disposed": "exit", "opencode dispose": "exit",
+	"herdr pane.exited": "pane_exit", "herdr pane.closed": "pane_exit", "herdr workspace.closed": "pane_exit",
+}
+
 // Map translates native hook names without inferring state from terminal output.
-func Map(source, name string, raw []byte) (kind, skill string) {
+func Map(source, name string, raw []byte) (kind string, skills []string) {
 	var p map[string]any
 	if json.Unmarshal(raw, &p) != nil || p == nil {
-		return "unknown", ""
+		return "unknown", nil
 	}
-	kind = "unknown"
-	switch source {
-	case "claude", "codex":
-		if text(p, "agent_id") != "" {
-			return kind, ""
-		}
-		switch name {
-		case "UserPromptSubmit":
-			kind = "turn_start"
-		case "Stop":
-			kind = "turn_end"
-		case "notify":
-			if text(p, "type") == "agent-turn-complete" {
-				kind = "turn_end"
-			}
-		case "PermissionRequest":
-			kind = "approval_wait"
-		case "Notification":
-			if text(p, "notification_type") == "permission_prompt" {
-				kind = "approval_wait"
-			}
-		case "SessionStart":
-			if source := text(p, "source"); source == "startup" || source == "resume" {
-				kind = "session_start"
-			}
-		case "SessionEnd":
-			kind = "exit"
-		case "StopFailure":
-			if e := text(p, "error"); e == "rate_limit" || e == "billing_error" {
-				kind = "usage_limit"
-			}
-		case "PostToolUse":
-			skill = toolSkill(text(p, "tool_name"), object(p, "tool_input"))
-		}
-	case "pi":
-		switch name {
-		case "agent_start":
-			kind = "turn_start"
-		case "agent_settled":
-			kind = "turn_end"
-		case "ui_prompt_start":
-			kind = "approval_wait"
-		case "session_shutdown":
-			kind = "exit"
-		case "after_provider_response":
-			kind = "turn_start"
-			if p["status"] == float64(429) {
-				kind = "usage_limit"
-			}
-		case "agent_end":
-			messages, _ := p["messages"].([]any)
-			for _, m := range messages {
-				v, _ := m.(map[string]any)
-				message := text(v, "errorMessage")
-				if text(v, "role") != "assistant" || text(v, "stopReason") != "error" || message == "" {
-					continue
-				}
-				if isUsageLimit(message) {
-					kind = "usage_limit"
-				} else if kind != "usage_limit" {
-					kind = "provider_error"
-				}
-			}
-		case "tool_call":
-			kind = "tool_call"
-			skill = toolSkill(text(p, "toolName"), object(p, "input"))
-		}
-	case "opencode":
-		props := object(p, "properties")
-		switch name {
-		case "session.status":
-			status := object(props, "status")
-			switch text(status, "type") {
-			case "busy":
-				kind = "turn_start"
-			case "retry":
-				if isUsageLimit(text(status, "message")) {
-					kind = "usage_limit"
-				}
-			}
-		case "session.error":
-			if isUsageLimit(text(object(object(props, "error"), "data"), "message")) {
-				kind = "usage_limit"
-			}
-		case "session.idle":
-			kind = "turn_end"
-		case "permission.asked", "question.asked":
-			kind = "approval_wait"
-		case "server.instance.disposed", "dispose":
-			kind = "exit"
-		case "tool.execute.after":
-			skill = toolSkill(text(p, "tool"), object(p, "args"))
-		}
-	case "herdr":
-		switch name {
-		case "pane.exited", "pane.closed", "workspace.closed":
-			kind = "pane_exit"
-		}
+	if source == "codex" {
+		source = "claude"
 	}
-	if skill != "" {
+	if source == "claude" && text(p, "agent_id") != "" {
+		return "unknown", nil
+	}
+	event, props := source+" "+name, object(p, "properties")
+	kind = cmp.Or(eventKinds[event], "unknown")
+	switch event {
+	case "claude notify":
+		if text(p, "type") == "agent-turn-complete" {
+			kind = "turn_end"
+		}
+	case "claude Notification":
+		if text(p, "notification_type") == "permission_prompt" {
+			kind = "approval_wait"
+		}
+	case "claude SessionStart":
+		if from := text(p, "source"); from == "startup" || from == "resume" {
+			kind = "session_start"
+		}
+	case "claude StopFailure":
+		if e := text(p, "error"); e == "rate_limit" || e == "billing_error" {
+			kind = "usage_limit"
+		}
+	case "claude PostToolUse":
+		skills = toolSkills(text(p, "tool_name"), object(p, "tool_input"))
+	case "pi after_provider_response":
+		kind = "turn_start"
+		if p["status"] == float64(429) {
+			kind = "usage_limit"
+		}
+	case "pi agent_end":
+		messages, _ := p["messages"].([]any)
+		for _, m := range messages {
+			v, _ := m.(map[string]any)
+			message := text(v, "errorMessage")
+			if text(v, "role") != "assistant" || text(v, "stopReason") != "error" || message == "" {
+				continue
+			}
+			if isUsageLimit(message) {
+				kind = "usage_limit"
+			} else if kind != "usage_limit" {
+				kind = "provider_error"
+			}
+		}
+	case "pi tool_call":
+		kind = "tool_call"
+		skills = toolSkills(text(p, "toolName"), object(p, "input"))
+	case "opencode session.status":
+		status := object(props, "status")
+		if text(status, "type") == "busy" {
+			kind = "turn_start"
+		} else if text(status, "type") == "retry" && isUsageLimit(text(status, "message")) {
+			kind = "usage_limit"
+		}
+	case "opencode session.error":
+		if isUsageLimit(text(object(object(props, "error"), "data"), "message")) {
+			kind = "usage_limit"
+		}
+	case "opencode tool.execute.after":
+		skills = toolSkills(text(p, "tool"), object(p, "args"))
+	}
+	if len(skills) > 0 {
 		kind = "skill"
 	}
-	return kind, skill
+	return kind, skills
 }
 
 var usageLimit429 = regexp.MustCompile(`(?i)(?:\b(?:error|status|http)\b[^\n]{0,16}\b429\b|\b429\b[^\n]{0,16}\b(?:error|status|too many requests)\b|\(429\))`)
@@ -147,33 +125,89 @@ func ProviderError(raw []byte) string {
 func text(p map[string]any, key string) string           { s, _ := p[key].(string); return s }
 func object(p map[string]any, key string) map[string]any { v, _ := p[key].(map[string]any); return v }
 
-func toolSkill(tool string, input map[string]any) string {
+func toolSkills(tool string, input map[string]any) []string {
 	switch strings.ToLower(tool) {
 	case "skill":
-		name := text(input, "skill")
-		if name == "" {
-			name = text(input, "name")
+		if name := cmp.Or(text(input, "skill"), text(input, "name")); name != "" {
+			return []string{name[strings.LastIndex(name, ":")+1:]}
 		}
-		return name[strings.LastIndex(name, ":")+1:]
 	case "read":
 		for _, key := range []string{"file_path", "path", "filePath"} {
-			path := text(input, key)
-			if filepath.Base(path) == "SKILL.md" {
-				return filepath.Base(filepath.Dir(path))
+			if file := text(input, key); path.Base(file) == "SKILL.md" {
+				return []string{path.Base(path.Dir(file))}
 			}
 		}
 	case "bash", "shell", "exec_command":
-		command := text(input, "command")
-		if command == "" {
-			command = text(input, "cmd")
-		}
-		// Only file-reading commands count, not mentions in output or writes.
-		match := regexp.MustCompile(`(?:^|[;&|]\s*)\s*(?:cat|head|tail|sed|less|more)\s+[^\n;&|]*?([^\s'"/]+)/SKILL\.md`).FindStringSubmatch(command)
-		if len(match) > 1 {
-			return match[1]
-		}
+		return shellSkills(cmp.Or(text(input, "command"), text(input, "cmd")), "")
 	}
-	return ""
+	return nil
+}
+
+// shellSkills names every skill file the command reads, not those it writes or mentions.
+func shellSkills(command, dir string) (skills []string) {
+	script, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil
+	}
+	config := &expand.Config{CmdSubst: func(io.Writer, *syntax.CmdSubst) error { return nil }}
+	literal := func(word *syntax.Word) string { s, _ := expand.Literal(config, word); return s }
+	syntax.Walk(script, func(node syntax.Node) bool {
+		stmt, _ := node.(*syntax.Stmt)
+		if stmt == nil {
+			return true
+		}
+		call, _ := stmt.Cmd.(*syntax.CallExpr)
+		if call == nil || len(call.Args) == 0 {
+			return true
+		}
+		var args, files []string
+		for _, word := range call.Args {
+			args = append(args, literal(word))
+		}
+		switch name := path.Base(args[0]); name {
+		case "cd":
+			if to := args[len(args)-1]; path.IsAbs(to) {
+				dir = to
+			} else {
+				dir = path.Join(dir, to)
+			}
+		case "bash", "sh", "zsh":
+			for i := 1; i+1 < len(args); i++ {
+				if strings.HasPrefix(args[i], "-") && strings.HasSuffix(args[i], "c") {
+					skills = append(skills, shellSkills(args[i+1], dir)...)
+				}
+			}
+		case "cat", "head", "tail", "less", "more", "nl", "sed", "rg", "awk":
+			// The first operand of sed, rg and awk is a script or a pattern.
+			pattern := name == "sed" || name == "rg" || name == "awk"
+			for _, arg := range args[1:] {
+				switch {
+				case (name == "sed" || name == "awk") && (strings.HasPrefix(arg, "-i") || strings.HasPrefix(arg, "--in-place")):
+					return true
+				case strings.HasPrefix(arg, "-"):
+				case pattern:
+					pattern = false
+				default:
+					files = append(files, arg)
+				}
+			}
+			for _, redirect := range stmt.Redirs {
+				if redirect.Op == syntax.RdrIn {
+					files = append(files, literal(redirect.Word))
+				}
+			}
+		}
+		for _, file := range files {
+			if !path.IsAbs(file) {
+				file = path.Join(dir, file)
+			}
+			if skill := path.Base(path.Dir(file)); path.Base(file) == "SKILL.md" && skill != "." && skill != "/" {
+				skills = append(skills, skill)
+			}
+		}
+		return true
+	})
+	return skills
 }
 
 func Background(raw string) bool {
