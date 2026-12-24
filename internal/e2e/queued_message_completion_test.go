@@ -126,18 +126,14 @@ func TestAnswerReachesWorkingWorkerAndDeliveredMessageIsNotStuck(t *testing.T) {
 	f.ok(t, f.repo, f.env, "config", "set", "stall_after", "4s")
 	task := f.start(t, "t1", "change", "")
 	pass := func(state string) {
-		cmd := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "claude", "--state", state)
-		cmd.Env = f.env
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("report %s: %v\n%s", state, err, out)
+		if _, err := (&herdr.Client{Binary: "herdr", Env: f.env}).Run(context.Background(), "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "claude", "--state", state); err != nil {
+			t.Fatalf("report %s: %v", state, err)
 		}
 		runWatchPass(t, f.binary, f.repo, f.leadEnv)
 	}
 	count := func() (n int) { // delivered messages, minus 100 per message_delivery Notice
 		f.withDB(t, func(db *store.DB, _ store.Project) {
-			if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM messages WHERE status='delivered')-100*(SELECT COUNT(*) FROM inbox WHERE json_extract(data_json,'$.posture')='message_delivery')`).Scan(&n); err != nil {
-				t.Fatal(err)
-			}
+			_ = db.QueryRow(`SELECT (SELECT COUNT(*) FROM messages WHERE status='delivered')-100*(SELECT COUNT(*) FROM inbox WHERE json_extract(data_json,'$.posture')='message_delivery')`).Scan(&n) // on error n stays 0 and fails below
 		})
 		return n
 	}
@@ -145,6 +141,10 @@ func TestAnswerReachesWorkingWorkerAndDeliveredMessageIsNotStuck(t *testing.T) {
 	f.ok(t, f.repo, f.leadEnv, "decide", strconv.FormatInt(f.pendingDecision(t, "question").ID, 10), "answer.txt")
 	if pass("working"); count() != 1 {
 		t.Fatalf("answer to a working Worker was not delivered: %d", count())
+	}
+	// The fake agent reports working on each line it reads, which would undo a later idle.
+	if !waitForCondition(15*time.Second, func() bool { return strings.Contains(strings.Join(f.workerEnv(t, task), "\n"), "\nline=body: ") }) {
+		t.Fatal("the fake agent did not read the whole answer")
 	}
 	f.withDB(t, func(db *store.DB, _ store.Project) {
 		if _, err := db.Exec(`INSERT INTO messages(task_id,body,created_at,status,wait_for_idle) SELECT id,'Overdue',1,'queued',1 FROM tasks`); err != nil {
