@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
+	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/prepare"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -126,39 +128,37 @@ func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string,
 		return err
 	}
 	for _, project := range projects {
-		cfg, err := config.Load(home, project.Name)
-		if err != nil {
-			return err
+		for err, state := store.ErrBusy, (&watchPassState{lastFailures: map[string]string{}}); store.IsOnlyBusy(err) && ctx.Err() == nil; {
+			err = migrateProjectMirrorHooks(ctx, home, db, project)
+			settleWatchPhase(&axi.Context{Context: ctx, ErrOut: os.Stderr}, db, project, state, "startup", err)
 		}
-		if project.IsDirectory() {
+	}
+	return nil
+}
+
+func migrateProjectMirrorHooks(ctx context.Context, home string, db *store.DB, project store.Project) error {
+	cfg, err := config.Load(home, project.Name)
+	if err != nil || project.IsDirectory() {
+		return err
+	}
+	targets, err := projectTargets(ctx, db, project)
+	if err != nil {
+		return err
+	}
+	for _, target := range targets {
+		if mirrorDelivery(ctx, project, cfg, target) != "greenhouse" {
 			continue
 		}
-		targets, err := projectTargets(ctx, db, project)
+		mirror := filepath.Join(home, "mirrors", project.Name, target.Name+".git")
+		if _, err := os.Stat(filepath.Join(mirror, "HEAD")); os.IsNotExist(err) {
+			continue
+		}
+		lock, err := acquireFileLock(ctx, mirror+".lock")
 		if err != nil {
 			return err
 		}
-		for _, target := range targets {
-			if mirrorDelivery(ctx, project, cfg, target) != "greenhouse" {
-				continue
-			}
-			mirror := filepath.Join(home, "mirrors", project.Name, target.Name+".git")
-			if _, err := os.Stat(filepath.Join(mirror, "HEAD")); os.IsNotExist(err) {
-				continue
-			} else if err != nil {
-				return err
-			}
-			lock, err := acquireFileLock(ctx, mirror+".lock")
-			if err != nil {
-				return err
-			}
-			removeErr := removeMirrorPushHook(mirror)
-			closeErr := lock.Close()
-			if removeErr != nil {
-				return removeErr
-			}
-			if closeErr != nil {
-				return closeErr
-			}
+		if err := errors.Join(removeMirrorPushHook(mirror), lock.Close()); err != nil {
+			return err
 		}
 	}
 	return nil
