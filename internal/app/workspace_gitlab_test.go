@@ -214,7 +214,7 @@ esac
 	}
 }
 
-// clouddbv1 t24 (#720): the Member's MR head was rewritten outside `posse
+// shop-platform t24 (#720): the Member's MR head was rewritten outside `posse
 // publish` before the forge squash-merged it. The Task merges, and its one
 // pr_merged Notice names the declared head.
 func TestWorkspaceGitLabSquashMergeOfUngatedHeadRaisesOneNotice(t *testing.T) {
@@ -292,7 +292,7 @@ esac
 	}
 }
 
-// clouddbv1 t24 (#721): the Member's open MR head was rewritten outside `posse
+// shop-platform t24 (#721): the Member's open MR head was rewritten outside `posse
 // publish` after the gate. Green checks on that head never make it merge-ready.
 func TestWorkspaceGitLabOpenMRAtUngatedHeadIsNotMergeReady(t *testing.T) {
 	f := newWorkspaceMergeFixture(t, "delivery = \"pr\"\n", []string{"worker"}, []string{"worker"})

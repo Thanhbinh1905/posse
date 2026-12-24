@@ -209,7 +209,7 @@ func newMultiMemberForgeFixture(t *testing.T) multiMemberForgeFixture {
 		}
 	}
 
-	workspace := filepath.Join(root, "clouddbv1")
+	workspace := filepath.Join(root, "shop-platform")
 	members := []string{"api", "frontend", "worker", "tools"}
 	repos := make([]store.ProjectRepo, 0, len(members))
 	for _, member := range members {
@@ -230,7 +230,7 @@ func newMultiMemberForgeFixture(t *testing.T) multiMemberForgeFixture {
 	}
 
 	home := filepath.Join(root, "posse")
-	if err := os.MkdirAll(filepath.Join(home, "projects", "clouddbv1"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, "projects", "shop-platform"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("delivery = \"pr\"\n"), 0o600); err != nil {
@@ -240,7 +240,7 @@ func newMultiMemberForgeFixture(t *testing.T) multiMemberForgeFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, err := db.CreateWorkspaceProject(context.Background(), "clouddbv1", workspace, repos)
+	project, err := db.CreateWorkspaceProject(context.Background(), "shop-platform", workspace, repos)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,4 +18,4 @@ The five canonical labels, used as-is: `needs-triage`, `needs-info`, `ready-for-
 
 ### Domain docs
 
-Read `CONTEXT.md` for terms and `docs/rebuild/architecture.md` for decisions. `docs/adr/archive/` holds historical records only.
+Read `CONTEXT.md` for terms and `docs/rebuild/architecture.md` for decisions.
