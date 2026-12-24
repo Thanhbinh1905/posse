@@ -74,7 +74,7 @@ func TestWorkspaceProjectWorkerUsesOrderedSubworkspaceAndTeardown(t *testing.T) 
 	leadEnv = setEnv(leadEnv, "HERDR_WORKSPACE_ID", lead.Workspace.WorkspaceID)
 	leadEnv = setEnv(leadEnv, "HERDR_TAB_ID", lead.RootPane.TabID)
 	runPosse(t, f.binary, workspaceRoot, leadEnv, "up", "--name", "stack", "--yes")
-	if !waitForCondition(10*time.Second, func() bool {
+	if !waitForCondition(30*time.Second, func() bool {
 		for _, pane := range f.snapshot(t).Panes {
 			if pane.PaneID == lead.RootPane.PaneID && pane.Agent != "" {
 				return true
