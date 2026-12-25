@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,6 +55,27 @@ posse_mount=%s/${posse_agent#/tmp/}
 case $posse_agent in /tmp/*) { [ "$(readlink -m -- "$posse_mount")" = "$posse_mount" ] && mkdir -p -- "${posse_mount%%/*}" && touch -- "$posse_mount" && [ -f "$posse_mount" ]; } 2>/dev/null || posse_agent= ;;
 *) posse_agent= ;; esac
 exec `
+
+// privateTmpLaunch adds what needs the private /tmp. npx loses npm_config_cache, so ~/.npm is that cache.
+func privateTmpLaunch(policy *confine.Policy, userHome, scratch, taskHome, tmpDir, npmCache string, visible, mounts []string) (string, map[string]string, error) {
+	targets := []string{filepath.Join(userHome, ".chrome-devtools-axi"), filepath.Join(userHome, ".config", "google-chrome"), filepath.Join(userHome, ".npm")}
+	for i, source := range []string{filepath.Join(scratch, "chrome-devtools-axi"), filepath.Join(scratch, "google-chrome"), npmCache} {
+		if err := ensurePrivateDirectory(source); err != nil {
+			return "", nil, err
+		}
+		mounts = append(mounts, "--bind", source, targets[i])
+	}
+	prefix, failure := privateTmpPrefix(tmpDir, visible, mounts)
+	env := map[string]string{privateTmpError: failure}
+	env["CHROME_DEVTOOLS_AXI_CHROME_ARGS"], env["CHROME_DEVTOOLS_AXI_SESSION"] = userEnvironment("CHROME_DEVTOOLS_AXI_CHROME_ARGS"), userEnvironment("CHROME_DEVTOOLS_AXI_SESSION") // a reused pane keeps old values
+	if failure == "" {
+		policy.PrivateTmp = tmpDir
+		policy.Writable = append(policy.Writable, targets...)
+		env["CHROME_DEVTOOLS_AXI_CHROME_ARGS"] = strings.TrimSpace(env["CHROME_DEVTOOLS_AXI_CHROME_ARGS"] + " --no-sandbox") // bwrap denies Chrome its own sandbox
+		env["CHROME_DEVTOOLS_AXI_SESSION"] = fmt.Sprintf("posse-%x", sha256.Sum256([]byte(taskHome)))[:18]
+	}
+	return prefix, env, nil
+}
 
 // privateTmpPreflight lets strict refuse before Posse changes the Task.
 func (s *Service) privateTmpPreflight(home string, project store.Project, mode string) error {
