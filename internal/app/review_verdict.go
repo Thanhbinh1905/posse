@@ -6,54 +6,40 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// shipCandidateTargets resolves the commits a Change Task currently offers for
-// merging: its branch tip in the Project repository, or in each changed Member
-// of a workspace.
+// changeCandidateTargets resolves the commits a Change Task declared at done, or
+// its branch tip where done recorded no head, for each changed repository.
 func changeCandidateTargets(ctx context.Context, db *store.DB, project store.Project, change store.Task) ([]store.ReviewTarget, error) {
 	if change.Branch == "" {
 		return nil, fmt.Errorf("task %s has no branch", taskIDString(change.Seq))
 	}
-	ref := "refs/heads/" + change.Branch
-	if project.Kind != store.ProjectKindWorkspace {
-		sha, err := gitOutput(ctx, taskRepositoryRoot(project, change), "rev-parse", "--verify", ref+"^{commit}")
-		if err != nil {
+	heads, err := declaredHeads(ctx, db, change)
+	if err != nil {
+		return nil, err
+	}
+	members := []memberMerge{{target: repoTarget{Root: taskRepositoryRoot(project, change)}}}
+	if project.Kind == store.ProjectKindWorkspace {
+		if members, err = workspaceMembers(ctx, db, project, change); err != nil {
 			return nil, err
 		}
-		return []store.ReviewTarget{{Repository: project.Name, Commit: sha}}, nil
-	}
-	members, err := db.ProjectRepos(ctx, project.ID)
-	if err != nil {
-		return nil, err
-	}
-	paths := map[string]string{}
-	for _, member := range members {
-		paths[member.Name] = filepath.Join(project.Root, member.Path)
-	}
-	repos, err := db.TaskRepos(ctx, change.ID)
-	if err != nil {
-		return nil, err
 	}
 	var targets []store.ReviewTarget
-	for _, repo := range repos {
-		if repo.State == store.TaskRepoUnchanged {
+	for _, member := range members {
+		if member.repo.State == store.TaskRepoUnchanged {
 			continue
 		}
-		root, found := paths[repo.Repo]
-		if !found {
-			return nil, fmt.Errorf("member %s of task %s is not in the workspace", repo.Repo, taskIDString(change.Seq))
+		sha := heads[member.repo.Repo]
+		if sha == "" {
+			if sha, err = gitOutput(ctx, member.target.Root, "rev-parse", "--verify", "refs/heads/"+change.Branch+"^{commit}"); err != nil {
+				return nil, err
+			}
 		}
-		sha, err := gitOutput(ctx, root, "rev-parse", "--verify", ref+"^{commit}")
-		if err != nil {
-			return nil, err
-		}
-		targets = append(targets, store.ReviewTarget{Repository: repo.Repo, Commit: sha})
+		targets = append(targets, store.ReviewTarget{Repository: defaultValue(member.repo.Repo, project.Name), Commit: sha})
 	}
 	if len(targets) == 0 {
 		return nil, fmt.Errorf("task %s has no changed repository", taskIDString(change.Seq))
