@@ -32,7 +32,7 @@ func (db *DB) PostureRows(ctx context.Context, projectID int64) ([]PostureRow, e
  COALESCE((SELECT MAX(a.created_at) FROM actions a WHERE a.task_id=t.id AND a.kind IN ('launch','relaunch')), 0) AS launched_at
  FROM tasks t WHERE t.project_id=? AND t.state='active' AND t.launches>0)
 SELECT t.id, t.seq, t.title, t.pane_id, t.harness, t.state, t.launches, t.worktree_path, t.last_worktree_hash, t.last_progress_at,
- COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail'))
+ COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail','paused'))
   AND s.received_at>t.launched_at AND s.received_at>=COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),''),
  COALESCE(b.id,0), COALESCE(CASE WHEN b.kind IN `+turnRunningSQL+` THEN 'turn_start' ELSE b.kind END,''), COALESCE(b.received_at,0), COALESCE(b.data_json,''),
  COALESCE(l.id,0), COALESCE(l.kind,''), COALESCE(l.received_at,0), COALESCE(l.data_json,''),

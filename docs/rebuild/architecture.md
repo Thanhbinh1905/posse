@@ -52,7 +52,7 @@ Postures are computed on read by one pure function, `task.Postures(facts, now)`,
 | `waiting_for_user` | an unanswered Decision exists for the Task, or the last harness event is `approval_wait` with no later `turn_start`, `turn_end` or `exit` |
 | `usage_limited` | the last harness event is `usage_limit` with no later `turn_start` |
 | `stalled` | `state = active`, `T` is a `turn_start` or a turn end with a running background job, no `pending` action, and `now - max(T.at, latest event at, W) > stall_after` (default 20 min) |
-| `idle_without_report` | `state = active`, `T` is a turn end without a running background job, no `done`, `ask` or `fail` after `max(L, M.delivered_at)`, and `now - T.at > idle_after` (default 3 min) |
+| `idle_without_report` | `state = active`, `T` is a turn end without a running background job, no `done`, `ask`, `fail` or `paused` since `max(L, M.delivered_at)`, and `now - T.at > idle_after` (default 3 min) |
 | `exited` | a `pane_exit` event after `L` that no action claims (section 4) and no later launch |
 | `done` | a current done exists (section 2) |
 | `checks_red` | the delivery of the current done head reports a failed required check |
@@ -61,6 +61,8 @@ Postures are computed on read by one pure function, `task.Postures(facts, now)`,
 A Task can show several postures at once. `posse status` lists them in the order of the table.
 
 **Nudge.** Once per silent stretch, `posse _event` answers a Worker's turn end that `idle_without_report` would catch with the harness's own continue mechanism and records it as a `nudge` event, not a `turn_end`: a Claude or Codex `Stop` hook prints a `block` decision, and the Pi extension sends the text as a user message on `agent_settled`. A silent stretch starts at the latest `done`, `ask` or `fail`, delivered message or launch. No nudge goes to a Task with a current declaration, a queued message, a pending interrupt, a usage limit in the turn, an aborted turn or a running background job. The next silent turn end is a `turn_end` and raises `idle_without_report`.
+
+**Pause.** `posse send tN <text> --pause` records a `paused` event when the message is delivered. It is the Task's current declaration until the next delivered message, Signal or launch. A paused Task gets no nudge, no `stalled` or `idle_without_report` Notice and no quota fallback; it keeps its Worker slot, and `posse status` shows `declared: paused`.
 
 **Rejected.**
 - Keep the 13 states and 47 edges: each new situation needs a new state, edge and source rule, which is the gate pattern behind 49 fixes and 52 open issues (t1455).
@@ -423,8 +425,8 @@ Other cases go elsewhere:
 | `tasks` | Task state, admitted plan, pane and Sandbox identity | `type` (`change`, `research`, `review`), `state` (`queued`, `active`, `closed`), `close_reason` set exactly when closed; `plan_json` holds the frozen Brief and inputs; unique (`project_id`, `seq`) |
 | `task_files` | Reports, listed attachments and discard bundles after close | unique (`task_id`, `path`) |
 | `task_members` | per-member worktree, base and merge progress of a Task | `state` (`open`, `unchanged`, `gated`, `merging`, `merged`); unique (`task_id`, `repo`) |
-| `events` | harness events, Signals (`done`, `ask`, `fail` with the note in `data_json.note`), `skill`, `review_started`, `config_set`, `nudge`, `done_refused`, `lead_session`, `usage` (tokens per model: of a Task at close, of the Lead once a day without `task_id`), `greenhouse_usage` (tokens per model attempt of the latest Greenhouse run, at close), `changed_lines` (of a merged Task at close) | `received_at`, `action_id`, `applied_at` |
-| `messages` | Lead instructions to Workers | `status` (`queued`, `claimed`, `interrupting`, `submitting`, `delivered`, `undeliverable`, `withdrawn`, `abandoned_at_teardown`) |
+| `events` | harness events, Signals (`done`, `ask`, `fail` with the note in `data_json.note`), `paused`, `skill`, `review_started`, `config_set`, `nudge`, `done_refused`, `lead_session`, `usage` (tokens per model: of a Task at close, of the Lead once a day without `task_id`), `greenhouse_usage` (tokens per model attempt of the latest Greenhouse run, at close), `changed_lines` (of a merged Task at close) | `received_at`, `action_id`, `applied_at` |
+| `messages` | Lead instructions to Workers | `status` (`queued`, `claimed`, `interrupting`, `submitting`, `delivered`, `undeliverable`, `withdrawn`, `abandoned_at_teardown`); `pause` marks a `--pause` message |
 | `inbox` | Notices to the Lead | `claim_session`, `delivered_at`, `acked_at` |
 | `decisions` | Decisions waiting on or answered by the User, Lead or autonomy, and recorded User authority | `answer_actor` (`user`, `lead`, `autonomy`); unique (`project_id`, `origin`) |
 | `actions` | crash-recoverable commands; `kind` is generated from `command` | `state` (`pending`, `done`, `failed`, `partial`) |
@@ -458,7 +460,7 @@ Filesystem paths hold config, preferences, knowledge and transient Task files. T
 | User | `posse down [--forget]` | Stop a Project; `--forget` also removes it from the registry |
 | User | `posse update` | Install a release and refresh hooks and skills |
 | Lead | `posse start <brief.md|->` | Admit a Task; use `-` to read the Brief from stdin |
-| Lead | `posse send tN [--interrupt] <text>` | Queue an instruction; `--interrupt` first stops the current turn |
+| Lead | `posse send tN [--interrupt] <text> [--pause]` | Queue an instruction; `--interrupt` first stops the current turn, `--pause` keeps the Worker quiet until the next instruction |
 | Lead | `posse status [tN]` | Tasks with postures, deliveries and open Decisions; with `tN`, one Task and its Brief, and with `--full` also the frozen plan |
 | Lead | `posse inbox [--wait]` | Claim and print Notices |
 | Lead | `posse decide <id> <answer> [--quote <text>]` | Answer a Decision |

@@ -27,7 +27,7 @@ func (s *Service) raiseQuotaNotice(ctx context.Context, db *store.DB, project st
 		return err
 	}
 	task, err := db.TaskByID(ctx, project.ID, row.ID)
-	if err != nil || task.Launches != row.Launches || task.State != store.StateActive || task.Declared == "ask" {
+	if err != nil || task.Launches != row.Launches || task.State != store.StateActive || task.Declared == "ask" || task.Declared == "paused" {
 		return err
 	}
 	line, resets := harness.UsageLimit(row.LimitSource, row.LimitData)

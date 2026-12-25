@@ -603,9 +603,9 @@ type Task struct {
 	ShortName     string `toml:"short_name"`
 	State         State  `toml:"state"`
 	CloseReason   string `toml:"close_reason,omitempty"`
-	// Declared is the Worker's current declaration: done, ask or fail. A
-	// declaration stops being current when a later launch starts or a later
-	// Lead message is delivered.
+	// Declared is the current declaration: the Worker's done, ask or fail, or
+	// the Lead's paused. A declaration stops being current when a later launch
+	// starts or a later Lead message is delivered.
 	Declared string `toml:"declared,omitempty"`
 	// Merging is true while a merge action is pending or a current done has a
 	// recorded merge head.
@@ -2086,7 +2086,7 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 			WHERE e.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind='done_refused')
 			AND e.received_at > COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail')),0)
 			AND e.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)),'')
-		FROM tasks t LEFT JOIN events s ON s.id=(SELECT id FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail') ORDER BY id DESC LIMIT 1)
+		FROM tasks t LEFT JOIN events s ON s.id=(SELECT id FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail','paused') ORDER BY id DESC LIMIT 1)
 			AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
 			AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)
 		WHERE t.id IN (SELECT value FROM json_each(?))`, string(encoded))
@@ -2106,7 +2106,7 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 	return rows.Err()
 }
 
-const currentDeclarationSQL = `COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail'))
+const currentDeclarationSQL = `COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail','paused'))
 	AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
 	AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),'')`
 

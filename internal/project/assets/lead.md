@@ -41,7 +41,7 @@ When the User asks whether a working Task matches their idea, start a Research T
 ## Commands
 
 - `posse start <brief.md|-> [--name <n>] [--profile <p>] [--queue]`: admit a Task.
-- `posse send tN [--interrupt] <text>` or `--file <path.md>`: queue an instruction; use a file for long text. A done Change and a reported, not closed Research or Review Task still take messages; if the User closed the pane, the Worker reopens with the same conversation.
+- `posse send tN [--interrupt] <text>` or `--file <path.md>`: queue an instruction; use a file for long text. `--pause` keeps a Worker told to wait quiet until your next instruction. A done Change and a reported, not closed Research or Review Task still take messages; if the User closed the pane, the Worker reopens with the same conversation.
 - `posse status [tN]`: Tasks, deliveries and open Decisions.
 - `posse inbox [--wait]`: claim and print Notices.
 - `posse close tN [--discard --quote <text>]`: close a Task.
