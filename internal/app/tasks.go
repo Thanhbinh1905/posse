@@ -245,6 +245,17 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 				return cli.Fail("brief_invalid", "member "+member.Name+" is configured for "+delivery+" delivery, whose push hook Greenhouse refuses", "Set repositories."+member.Name+".delivery to greenhouse, or remove `delivery: greenhouse` from the Brief")
 			}
 		}
+		if brief.Type == "change" && member.MergeMode != "local" {
+			// Only an unrecognised host comes back with the error.
+			if forge, err := forgeForRepository(ctx.Context, member.Root, cfg, member.Name); err != nil && forge.Host != "" {
+				return err
+			}
+			if member.MergeMode == "greenhouse" {
+				if err := requireGreenhousePipeline(ctx.Context, home, project.Name, member.repoTarget); err != nil {
+					return err
+				}
+			}
+		}
 		if defaultBranchUnborn(ctx.Context, member.repoTarget) {
 			if err := requireGitUnbornTaskSupport(ctx.Context); err != nil {
 				return err
