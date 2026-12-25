@@ -179,7 +179,7 @@ func (s *Service) leadLaunchWith(home string, project store.Project, cfg config.
 		}
 		launch.Args = append(launch.Args, profileArgs...)
 	}
-	launch.Args, err = appendEventLaunchArgs(home, project, 0, kind, launch.Args)
+	launch.Args, err = appendEventLaunchArgs(home, project, 0, kind, launch.Args, kind == "claude" && noticeDelivery(kindConfig) == config.NoticeDeliveryWatch)
 	if err != nil {
 		return leadLaunch{}, err
 	}

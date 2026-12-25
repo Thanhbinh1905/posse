@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -26,14 +27,16 @@ const inboxPollInterval = 250 * time.Millisecond
 // Project and prints the batch. Without --wait the output enters the Lead's
 // conversation as the command's result, so the batch counts as seen at once.
 func (s *Service) inbox(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("inbox", args, map[string]flagSpec{"wait": {boolean: true}})
+	parsed, err := parseArgs("inbox", args, map[string]flagSpec{"wait": {boolean: true}, "hook": {boolean: true}})
 	if err != nil {
 		return err
 	}
 	if len(parsed.Positionals) != 0 {
 		return axi.Usage("inbox does not take positional arguments")
 	}
-	wait := parsed.Bool("wait")
+	// --hook waits as a Claude Code asyncRewake hook, where exit 2 wakes the Lead with the output.
+	hook, parent := parsed.Bool("hook"), os.Getppid()
+	wait := hook || parsed.Bool("wait")
 	stopped := make(chan os.Signal, 1)
 	if wait {
 		// Notify would re-enable a signal that nohup or a shell's & set to ignored.
@@ -44,7 +47,7 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 		}
 		defer signal.Stop(stopped)
 	}
-	db, _, err := s.openDB()
+	db, home, err := s.openDB()
 	if err != nil {
 		return err
 	}
@@ -57,7 +60,21 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 	if err := s.requireLead(ctx.Context, db, project); err != nil {
 		return err
 	}
+	if hook {
+		// Every turn end starts a hook. Only the one that gets the lock waits.
+		lock, err := acquireFileLockWithin(ctx.Context, filepath.Join(home, "projects", project.Name, "inbox-hook.lock"), 0)
+		if errors.Is(err, store.ErrBusy) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		defer lock.Close()
+	}
 	for {
+		// A killed Claude Code cannot receive what its orphaned hook claims.
+		if hook && os.Getppid() != parent {
+			return nil
+		}
 		if wait && databaseChanged() {
 			return cli.Fail("database_changed", "posse.db was replaced", "Run `posse inbox --wait` again").WithRetry(true)
 		}
@@ -77,10 +94,14 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 					result = append(result, axi.Field{Key: "already_read", Value: noticeRows(ctx.Context, db, previous)})
 				}
 			}
-			return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{
+			err = ctx.Print(append(result, axi.Field{Key: "help", Value: []any{
 				"Handle each Notice and tell the User the outcome",
 				"Run `posse status <task>` for Task details",
 			}}))
+			if hook && err == nil {
+				return &axi.Error{ExitCode: 2, Reported: true}
+			}
+			return err
 		}
 		if current, err := db.ProjectByID(ctx.Context, project.ID); err == nil && !projectUp(current) {
 			return ctx.Print(axi.Object{{Key: "project", Value: project.Name}, {Key: "notices", Value: []any{}}, {Key: "state", Value: "project_down"}})
