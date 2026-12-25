@@ -811,14 +811,14 @@ The predecessor is not a Report.
 	}
 }
 
-func TestStartRejectsTaskBoundBranchCollisionBeforeTaskCreation(t *testing.T) {
+func TestStartSkipsLeftoverTaskBranch(t *testing.T) {
 	fixture := newStartFixture(t)
 	gitTest(t, fixture.repo, "branch", "posse/t1")
 	output := &bytes.Buffer{}
 	cli := fixture.service.CLI()
 	cli.Out, cli.ErrOut = output, output
-	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "independent-label"}); code != 1 || !strings.Contains(output.String(), "sandbox_exists") || !strings.Contains(output.String(), "posse/t1") {
-		t.Fatalf("Task-bound branch collision exit=%d output=%s", code, output.String())
+	if code := cli.Run([]string{"start", "--brief", fixture.brief, "--name", "independent-label"}); code != 0 || !strings.Contains(output.String(), "task: t2") {
+		t.Fatalf("leftover Task branch exit=%d output=%s", code, output.String())
 	}
 	db, err := store.OpenReadOnly(fixture.home)
 	if err != nil {
@@ -826,8 +826,8 @@ func TestStartRejectsTaskBoundBranchCollisionBeforeTaskCreation(t *testing.T) {
 	}
 	defer db.Close()
 	tasks, err := db.Tasks(context.Background(), fixture.project.ID, true)
-	if err != nil || len(tasks) != 0 {
-		t.Fatalf("branch collision allocated a Task: %#v, %v", tasks, err)
+	if err != nil || len(tasks) != 1 || tasks[0].Branch != "posse/t2" {
+		t.Fatalf("leftover Task branch was not skipped: %#v, %v", tasks, err)
 	}
 }
 

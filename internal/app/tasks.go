@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -271,17 +272,13 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			_ = admissionLock.Close()
 		}
 	}()
+	sequence, taken, err := nextTaskSequence(ctx.Context, db, project, home, members)
+	if err != nil {
+		return err
+	}
 	branch := ""
-
 	if !queued {
-		sequenceCandidate, err := nextTaskSequence(ctx.Context, db, project, home)
-		if err != nil {
-			return err
-		}
-		branch = store.TaskBranchName(sequenceCandidate)
-		if err := taskBranchAvailableForBranch(ctx.Context, db, project, branch, members); err != nil {
-			return err
-		}
+		branch = store.TaskBranchName(sequence)
 	}
 	if project.HerdrWorkspaceID == "" {
 		return cli.Fail("lead_missing", "Project has no Herdr workspace recorded", "Run `posse up` to restart the Lead")
@@ -331,12 +328,11 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	}
 	crashActionAt("start", "before", "task.create")
 	var taskID int64
-	var sequence int
 	var intent store.Action
 	if queued {
-		taskID, sequence, err = createTaskWithSequence(ctx.Context, db, project, home, task)
+		taskID, sequence, err = createTaskWithSequence(ctx.Context, db, project, home, task, taken...)
 	} else {
-		taskID, sequence, intent, err = createTaskWithSequenceAndIntent(ctx.Context, db, project, home, task, cfg.Defaults.MaxWorkers)
+		taskID, sequence, intent, err = createTaskWithSequenceAndIntent(ctx.Context, db, project, home, task, cfg.Defaults.MaxWorkers, taken...)
 	}
 	if errors.Is(err, store.ErrWorkerLimit) && parsed.Bool("queue") {
 		// Capacity changed after the initial observation. Re-admit the same
@@ -344,7 +340,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		queued = true
 		task.State = store.StateQueued
 		task.Branch = ""
-		taskID, sequence, err = createTaskWithSequence(ctx.Context, db, project, home, task)
+		taskID, sequence, err = createTaskWithSequence(ctx.Context, db, project, home, task, taken...)
 	}
 	if errors.Is(err, store.ErrWorkerLimit) {
 		return cli.Fail("worker_limit", fmt.Sprintf("%s reached max_workers=%d during Task admission", project.Name, cfg.Defaults.MaxWorkers), "Wait for a Task to finish or use `--queue` to admit the Task without starting")
@@ -786,17 +782,17 @@ func hasLandedPrerequisite(dependencies []dispatch.Dependency) bool {
 	return false
 }
 
-func createTaskWithSequence(ctx context.Context, db *store.DB, project store.Project, home string, task store.Task) (int64, int, error) {
-	return db.CreateTaskWithSequence(ctx, project.ID, project.Name, task, taskSequenceOccupied(ctx, db, project, home))
+func createTaskWithSequence(ctx context.Context, db *store.DB, project store.Project, home string, task store.Task, taken ...int) (int64, int, error) {
+	return db.CreateTaskWithSequence(ctx, project.ID, project.Name, task, taskSequenceOccupied(project, home, taken))
 }
 
-func createTaskWithSequenceAndIntent(ctx context.Context, db *store.DB, project store.Project, home string, task store.Task, maxWorkers int) (int64, int, store.Action, error) {
+func createTaskWithSequenceAndIntent(ctx context.Context, db *store.DB, project store.Project, home string, task store.Task, maxWorkers int, taken ...int) (int64, int, store.Action, error) {
 	var taskID int64
 	var sequence int
 	var intent store.Action
 	err := withSandboxStateLock(ctx, db, func() error {
 		var err error
-		taskID, sequence, err = db.CreateTaskWithSequenceAndIntentWithinLimit(ctx, project.ID, project.Name, task, "start", os.Getpid(), maxWorkers, taskSequenceOccupied(ctx, db, project, home))
+		taskID, sequence, err = db.CreateTaskWithSequenceAndIntentWithinLimit(ctx, project.ID, project.Name, task, "start", os.Getpid(), maxWorkers, taskSequenceOccupied(project, home, taken))
 		if err != nil {
 			return err
 		}
@@ -859,37 +855,34 @@ func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.
 	return nil
 }
 
-func nextTaskSequence(ctx context.Context, db *store.DB, project store.Project, home string) (int, error) {
+// nextTaskSequence passes over numbers whose Task branch is taken and lists them
+// for admission. A leftover branch is neither reused nor deleted.
+func nextTaskSequence(ctx context.Context, db *store.DB, project store.Project, home string, members []taskMember) (int, []int, error) {
 	sequence, err := db.NextTaskSequence(ctx, project.ID)
-	if err != nil {
-		return 0, err
-	}
-	occupied := taskSequenceOccupied(ctx, db, project, home)
-	for {
-		busy, err := occupied(sequence)
-		if err != nil {
-			return 0, err
+	var taken []int
+	for ; err == nil; sequence++ {
+		var busy bool
+		if busy, err = taskSequenceOccupied(project, home, nil)(sequence); err == nil && !busy {
+			if err = taskBranchAvailableForBranch(ctx, db, project, store.TaskBranchName(sequence), members); err == nil {
+				return sequence, taken, nil
+			}
+			if cli.Is(err, "sandbox_exists") {
+				taken, err = append(taken, sequence), nil
+			}
 		}
-		if !busy {
-			return sequence, nil
-		}
-		sequence++
 	}
+	return 0, nil, err
 }
 
-// A sequence is an internal identity, independent of Git branch names.
-// Historical Task folders prevent reuse after restoring a database backup.
-func taskSequenceOccupied(_ context.Context, _ *store.DB, project store.Project, home string) func(int) (bool, error) {
+// A sequence is an internal identity. Historical Task folders prevent reuse
+// after restoring a database backup.
+func taskSequenceOccupied(project store.Project, home string, taken []int) func(int) (bool, error) {
 	return func(sequence int) (bool, error) {
-		path := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(sequence))
-		_, err := os.Stat(path)
-		if err == nil {
-			return true, nil
+		_, err := os.Stat(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(sequence)))
+		if os.IsNotExist(err) {
+			return slices.Contains(taken, sequence), nil
 		}
-		if !os.IsNotExist(err) {
-			return false, err
-		}
-		return false, nil
+		return err == nil, err
 	}
 }
 
