@@ -67,10 +67,11 @@ func privateTmpLaunch(policy *confine.Policy, userHome, scratch, taskHome, tmpDi
 	}
 	prefix, failure := privateTmpPrefix(tmpDir, visible, mounts)
 	env := map[string]string{privateTmpError: failure}
+	env["CHROME_DEVTOOLS_AXI_CHROME_ARGS"], env["CHROME_DEVTOOLS_AXI_SESSION"] = userEnvironment("CHROME_DEVTOOLS_AXI_CHROME_ARGS"), userEnvironment("CHROME_DEVTOOLS_AXI_SESSION") // a reused pane keeps old values
 	if failure == "" {
 		policy.PrivateTmp = tmpDir
 		policy.Writable = append(policy.Writable, targets...)
-		env["CHROME_DEVTOOLS_AXI_CHROME_ARGS"] = strings.TrimSpace(userEnvironment("CHROME_DEVTOOLS_AXI_CHROME_ARGS") + " --no-sandbox") // bwrap denies Chrome its own sandbox
+		env["CHROME_DEVTOOLS_AXI_CHROME_ARGS"] = strings.TrimSpace(env["CHROME_DEVTOOLS_AXI_CHROME_ARGS"] + " --no-sandbox") // bwrap denies Chrome its own sandbox
 		env["CHROME_DEVTOOLS_AXI_SESSION"] = fmt.Sprintf("posse-%x", sha256.Sum256([]byte(taskHome)))[:18]
 	}
 	return prefix, env, nil
