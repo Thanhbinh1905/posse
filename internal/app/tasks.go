@@ -220,6 +220,13 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	for index := range members {
+		for _, target := range reviewTargets {
+			if target.Repository == members[index].Name {
+				members[index].BaseCommit = target.Commit
+			}
+		}
+	}
 	if err := s.refuseTmpPaths(home, project.Root, cfg.Sandbox.Confine, resolution.Resolved.Kind, brief.Title+"\n"+brief.DoneWhen+"\n"+brief.Body); err != nil {
 		return err
 	}

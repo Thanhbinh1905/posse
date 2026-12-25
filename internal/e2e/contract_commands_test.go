@@ -434,6 +434,11 @@ esac
 	if repos[1].Repo != "shop" || repos[1].PRURL != "https://github.com/acme/shop/pull/17" {
 		t.Fatalf("Greenhouse member PR = %#v, want delivered URL; done output: %s", repos, out)
 	}
+	contractWrite(t, brief, "---\ntype: review\ntitle: Review\ndone_when: reviewed\nreview_of: t1\n---\nReview.\n", 0600)
+	f.ok(t, workspaceRoot, leadEnv, "start", "--brief", brief, "--name", "review", "--profile", "author")
+	if got, want := f.head(t, filepath.Join(f.show(t, "t2").Worktree, "shop"), "HEAD"), f.head(t, filepath.Join(task.Worktree, "shop"), "HEAD"); got != want {
+		t.Fatalf("review started at %s, want done head %s", got, want)
+	}
 }
 
 func TestContractWorkspacePRSettlementClosesAfterAllMemberPRsMerge(t *testing.T) {
