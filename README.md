@@ -42,6 +42,8 @@ Once you have used Posse for a while, ask the Lead to look over your setup:
 
 It checks your settings, knowledge notes, preferences and the disk space Posse uses, then suggests changes. Nothing is changed or deleted until you approve it.
 
+A Claude Lead starts with `--autocompact 250000`, so it compacts near 217,000 tokens even if your Claude settings set `autoCompactWindow`. To use another window, add your own `--autocompact` to `harness.claude.args`.
+
 ## Projects and Herdr workspaces
 
 Each Project has its Lead in its own Herdr workspace, and each Worker gets a separate workspace listed under the Lead's. To work on another Project, create another workspace, not another tab or pane.
