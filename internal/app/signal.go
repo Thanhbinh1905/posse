@@ -381,7 +381,7 @@ func (s *Service) doneFacts(ctx context.Context, db *store.DB, project store.Pro
 		}
 		if m.mode != "local" && m.pr != "" && project.Kind == store.ProjectKindRepo {
 			if observation, err := db.LatestPRObservation(ctx, task.ID); err == nil && observation.PRURL == m.pr && observation.HeadSHA != head {
-				if published, err := db.WasPublishedHead(ctx, task.ID, m.name, head); err != nil || !published {
+				if published, err := db.WasPublished(ctx, task.ID, m.name, "head_sha", head); err != nil || !published {
 					add("pr_head_differs")
 				}
 			}
