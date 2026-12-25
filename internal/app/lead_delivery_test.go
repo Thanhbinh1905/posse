@@ -158,7 +158,7 @@ func TestLeadLaunchByKind(t *testing.T) {
 	}
 
 	claude := launch("claude")
-	if !equalStrings(claude.Args, []string{"--settings", claudeNoAttributionSettings, "--dangerously-skip-permissions", "--append-system-prompt-file", instructions, "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-lowkey", "claude_lowkey")}) || !equalStrings(claude.Opening, []string{leadSetupPrompt}) {
+	if !equalStrings(claude.Args, []string{"--settings", claudeNoAttributionSettings, "--autocompact", "250000", "--dangerously-skip-permissions", "--append-system-prompt-file", instructions, "--plugin-dir", skillRoots[0], "--plugin-dir", filepath.Join(home, "projects", "shop", "claude-lowkey", "claude_lowkey")}) || !equalStrings(claude.Opening, []string{leadSetupPrompt}) {
 		t.Fatalf("claude launch = %#v", claude)
 	}
 
