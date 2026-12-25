@@ -1439,12 +1439,12 @@ type Signal struct {
 	At       int64
 }
 
-func (db *DB) QueueMessage(ctx context.Context, taskID int64, body string, waitForIdle bool) (int64, error) {
-	result, err := db.ExecContext(ctx, `INSERT INTO messages(task_id, body, created_at, status, wait_for_idle)
-SELECT ?, ?, ?, 'queued', ?
+func (db *DB) QueueMessage(ctx context.Context, taskID int64, body string, waitForIdle bool, pause ...bool) (int64, error) {
+	result, err := db.ExecContext(ctx, `INSERT INTO messages(task_id, body, created_at, status, wait_for_idle, pause)
+SELECT ?, ?, ?, 'queued', ?, ?
 WHERE EXISTS (
     SELECT 1 FROM tasks WHERE id=? AND state='active'
-)`, taskID, body, time.Now().UnixMilli(), waitForIdle, taskID)
+)`, taskID, body, time.Now().UnixMilli(), waitForIdle, slices.Contains(pause, true), taskID)
 	if err != nil {
 		return 0, err
 	}
@@ -1484,7 +1484,7 @@ func (db *DB) OldestSteerableQueuedMessage(ctx context.Context, taskID int64) (M
 
 // QueueInterruptMessage claims the Task's queued messages and the new redirect
 // in one transaction, preventing background delivery from racing the abort.
-func (db *DB) QueueInterruptMessage(ctx context.Context, taskID int64, body, token string, at, activeBefore int64) (int64, error) {
+func (db *DB) QueueInterruptMessage(ctx context.Context, taskID int64, body, token string, at, activeBefore int64, pause ...bool) (int64, error) {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return 0, err
@@ -1510,7 +1510,7 @@ func (db *DB) QueueInterruptMessage(ctx context.Context, taskID int64, body, tok
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET status='claimed',claim_token=?,claimed_at=? WHERE task_id=? AND status='queued'`, token, at, taskID); err != nil {
 		return 0, err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO messages(task_id,body,created_at,status,wait_for_idle,claim_token,claimed_at) VALUES(?,?,?,'interrupting',0,?,?)`, taskID, body, at, token, at)
+	result, err := tx.ExecContext(ctx, `INSERT INTO messages(task_id,body,created_at,status,wait_for_idle,claim_token,claimed_at,pause) VALUES(?,?,?,'interrupting',0,?,?,?)`, taskID, body, at, token, at, slices.Contains(pause, true))
 	if err != nil {
 		return 0, err
 	}

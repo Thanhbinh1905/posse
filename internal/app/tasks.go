@@ -1446,7 +1446,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			}
 		}
 	}
-	messageID, err := db.QueueMessage(ctx.Context, task.ID, body, parsed.Bool("queue"))
+	messageID, err := db.QueueMessage(ctx.Context, task.ID, body, parsed.Bool("queue"), parsed.Bool("pause"))
 	if err != nil && storedInstruction != "" {
 		_ = os.Remove(storedInstruction)
 	}
@@ -1455,11 +1455,6 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	}
 	if err != nil {
 		return err
-	}
-	if parsed.Bool("pause") {
-		if err := db.PauseOnDelivery(ctx.Context, messageID); err != nil {
-			return err
-		}
 	}
 	// The instruction is already queued, so a failed record must not fail the send.
 	if parsed.Bool("queue") {
@@ -1746,10 +1741,10 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 		return err
 	}
 	at := currentTime()
-	messageID, err := db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
+	messageID, err := db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds(), pause)
 	for deadline := time.Now().Add(10 * time.Second); errors.Is(err, store.ErrMessageDeliveryInProgress) && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		at = currentTime()
-		messageID, err = db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
+		messageID, err = db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds(), pause)
 	}
 	switch {
 	case errors.Is(err, store.ErrStateRace):
@@ -1774,11 +1769,6 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 			return err
 		}
 		return s.regenerateProjects(ctx.Context, db)
-	}
-	if pause {
-		if err := db.PauseOnDelivery(ctx.Context, messageID); err != nil {
-			return errors.Join(err, cleanupUnsent())
-		}
 	}
 	outcome, err := s.interruptTask(reservationCtx, db, task, cfg, true)
 	message, readErr := db.MessageByID(ctx.Context, messageID)

@@ -488,7 +488,7 @@ func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 				row.WorkerWorkspaceLayout = "legacy-worktree-open"
 			}
 		}
-		if task.State == store.StateActive && (task.Declared == "" || task.Declared == "fail") {
+		if task.State == store.StateActive && (task.Declared == "" || task.Declared == "fail" || task.Declared == "paused") {
 			row.Reason, err = taskFailureReason(ctx.Context, db, task)
 			if err != nil {
 				return err
