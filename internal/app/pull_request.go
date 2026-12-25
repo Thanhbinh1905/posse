@@ -45,6 +45,9 @@ func updateExistingPullRequest(ctx context.Context, db *store.DB, intent store.A
 	if err != nil {
 		return "", false, "", err
 	}
+	if published, err := db.WasPublished(ctx, task.ID, member, "pr_url", prURL); err != nil || published {
+		title = currentTitle
+	}
 	body, marked := replaceManagedPublishBody(currentBody, body)
 	bodyNotice := ""
 	if !marked {
