@@ -19,11 +19,15 @@ func renderLeadInstructions(home string, project store.Project, cfg config.Confi
 			return "", err
 		}
 	}
+	delivery := noticeDelivery(cfg.Kinds[kind])
+	if kind == "claude" && delivery == config.NoticeDeliveryWatch {
+		delivery = "claude-hook"
+	}
 	text := posseproject.LeadInstructions(posseproject.Lead{
 		Project:  project.Name,
 		Identity: identityText(leadIdentity(cfg)),
 		Language: leadLanguageRule(cfg),
-		Delivery: noticeDelivery(cfg.Kinds[kind]),
+		Delivery: delivery,
 	})
 	text = appendPreferenceInstructions(text, "lead", preferences)
 	return appendKnowledgeInstructions(text, project, knowledge), nil

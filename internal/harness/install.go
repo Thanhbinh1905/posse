@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -16,7 +17,7 @@ var piExtension string
 //go:embed opencode.js
 var openCodePlugin string
 
-func Install(root, binary, source string, args []string) ([]string, error) {
+func Install(root, binary, source string, args []string, leadWakes ...bool) ([]string, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
@@ -47,6 +48,11 @@ func Install(root, binary, source string, args []string) ([]string, error) {
 		}
 		if source == "codex" {
 			return append(args, "--enable", "hooks", "--dangerously-bypass-hook-trust"), nil
+		}
+		if slices.Contains(leadWakes, true) {
+			// exec keeps Claude Code the hook's parent. Its timer overflows above 2147483 s.
+			command := "exec '" + strings.ReplaceAll(binary, "'", "'\\''") + "' inbox --hook"
+			hooks["Stop"] = append(hooks["Stop"].([]any), map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "asyncRewake": true, "rewakeMessage": "[posse] Notices:", "rewakeSummary": "Posse Notices", "timeout": 2000000}}})
 		}
 		data, _ := json.Marshal(map[string]any{"hooks": hooks})
 		for file, content := range map[string][]byte{".claude-plugin/plugin.json": []byte(`{"name":"posse-events","version":"1.0.0"}`), "hooks/hooks.json": data} {

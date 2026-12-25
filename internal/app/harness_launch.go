@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-func appendEventLaunchArgs(home string, project store.Project, seq int, kind string, args []string) ([]string, error) {
+func appendEventLaunchArgs(home string, project store.Project, seq int, kind string, args []string, leadWakes ...bool) ([]string, error) {
 	root := filepath.Join(home, "projects", project.Name, "events")
 	if seq > 0 {
 		root = filepath.Join(home, "projects", project.Name, "tasks", taskIDString(seq), "events")
@@ -16,7 +16,7 @@ func appendEventLaunchArgs(home string, project store.Project, seq int, kind str
 	if err != nil {
 		return nil, err
 	}
-	args, err = harness.Install(root, binary, kind, args)
+	args, err = harness.Install(root, binary, kind, args, leadWakes...)
 	if err != nil {
 		return nil, err
 	}

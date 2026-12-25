@@ -17,6 +17,7 @@ var Delegation string
 const fallbackWake = " If Posse types `[posse] <n> items: run posse inbox`, run `posse inbox` and handle what it prints."
 
 var wakes = map[string]string{
+	"claude-hook":                       "A Claude Code `Stop` hook brings each batch of Notices into this conversation as a `[posse] Notices:` message. Do not run `posse inbox --wait`; end your turn and let that message wake you.",
 	config.NoticeDeliveryWatch:          "Keep exactly one `posse inbox --wait` running as a background command without a timeout. When it completes, handle the Notices it printed, start the next one in the background and end your turn. Start it only as its own background command, never with `&` inside another command. To stop a stray waiter, stop its background task in your harness. If it has none, run `kill <pid>` for the one PID whose working directory is this Project. Never use `pkill` or `killall`: they also stop other Projects' waiters.",
 	config.NoticeDeliveryCodexQueue:     "Posse queues each batch of Notices into this conversation as a `[posse] Notices:` message. Do not run `posse inbox --wait`; end your turn and let that message wake you.",
 	config.NoticeDeliveryPiExtension:    "The Pi extension forwards each batch of Notices into this conversation. Do not run `posse inbox --wait`; end your turn and let that message wake you.",

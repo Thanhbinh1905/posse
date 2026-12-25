@@ -3,11 +3,9 @@
 // FIRSTMATE-LICENSE).
 import type { EngineInterface, Register } from "claude-code";
 
-const inboxWait = /\bposse\s+inbox\s+--wait\b/;
 const key = (text: string) => text.trim();
 
 let enabled = true;
-let waiters = new Set<string>();
 let notes = new Set<string>();
 let replies = new Set<string>();
 
@@ -19,7 +17,6 @@ async function sync($: EngineInterface): Promise<void> {
 export const register: Register = (on) => {
   on("session.start", async ($, e, next) => {
     await sync($);
-    waiters = new Set(((await $.store.get("waiters")) as string[] | undefined) ?? []);
     notes = new Set(); replies = new Set();
     const rows = await $.session.messages();
     for (let i = 0; i < rows.length; i++) {
@@ -44,14 +41,6 @@ export const register: Register = (on) => {
     }
     $.ui.toast(`Lowkey ${enabled ? "on" : "off"}`);
     return {};
-  });
-
-  on("tool.call", { tool: "Bash" }, async ($, e, next) => {
-    if (inboxWait.test(String(e.command ?? "")) && e.run_in_background) {
-      waiters.add(e.tool_use_id);
-      await $.store.set("waiters", [...waiters].slice(-200));
-    }
-    return next(e);
   });
 
   on("turn.step", async function* ($, e, next) {
@@ -91,13 +80,6 @@ export const register: Register = (on) => {
   on("ui.render", { component: "TurnDuration" }, async ($, e, next) => {
     await sync($);
     return enabled ? $.ui.resolve(e).Box({ display: "none" }) : next(e);
-  });
-
-  on("ui.render", { component: "UserMessage" }, async ($, e, next) => {
-    await sync($);
-    const { origin, task, isExpanded } = e.props;
-    const hide = enabled && !isExpanded && origin.kind === "task-notification" && task?.toolUseId !== undefined && waiters.has(task.toolUseId);
-    return hide ? $.ui.resolve(e).Box({ display: "none" }) : next(e);
   });
 
   on("ui.render", { component: "AssistantMessage" }, async ($, e, next) => {
