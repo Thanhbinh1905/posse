@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,7 +127,7 @@ func unconfinedWorkerEnvironment(home, taskHome string) map[string]string {
 		}
 	}
 	env := map[string]string{"PATH": effectiveUserShellPath(home, strings.Join(path, string(os.PathListSeparator)))}
-	keys := []string{"XDG_CACHE_HOME", "npm_config_cache", "GOMODCACHE"}
+	keys := []string{"XDG_CACHE_HOME", "npm_config_cache", "GOMODCACHE", "CHROME_DEVTOOLS_AXI_CHROME_ARGS", "CHROME_DEVTOOLS_AXI_SESSION"}
 	for _, layout := range harnessLayouts {
 		keys = append(keys, layout.envKey)
 	}
@@ -345,9 +346,9 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s for Worker confinement: %w", command, err)
 	}
-	prefix, tmpFailure := privateTmpPrefix(tmpDir, append(append(visible, home, posse, target), writable...), sshConfigMounts(sshDir))
-	if tmpFailure == "" {
-		policy.PrivateTmp = tmpDir
+	prefix, tmpEnv, err := privateTmpLaunch(&policy, userHome, scratch, taskHome, tmpDir, append(append(visible, home, posse, target), writable...), sshConfigMounts(sshDir))
+	if err != nil {
+		return nil, err
 	}
 	executable, err := createWorkerExecutableAlias(taskHome, command, target)
 	if err != nil {
@@ -370,11 +371,11 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		"GOTELEMETRY":      "off",
 		"GOCACHE":          cache,
 		"GOMODCACHE":       modCache,
-		privateTmpError:    tmpFailure,
 	}
 	for key, value := range workerGitConfigEnvironment() {
 		env[key] = value
 	}
+	maps.Copy(env, tmpEnv)
 	return env, nil
 }
 

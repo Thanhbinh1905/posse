@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,6 +55,24 @@ posse_mount=%s/${posse_agent#/tmp/}
 case $posse_agent in /tmp/*) { [ "$(readlink -m -- "$posse_mount")" = "$posse_mount" ] && mkdir -p -- "${posse_mount%%/*}" && touch -- "$posse_mount" && [ -f "$posse_mount" ]; } 2>/dev/null || posse_agent= ;;
 *) posse_agent= ;; esac
 exec `
+
+// privateTmpLaunch sets up what needs the private /tmp, on policy and in env.
+func privateTmpLaunch(policy *confine.Policy, userHome, scratch, taskHome, tmpDir string, visible, mounts []string) (string, map[string]string, error) {
+	browserState, browserMount := filepath.Join(userHome, ".chrome-devtools-axi"), filepath.Join(scratch, "chrome-devtools-axi")
+	if err := ensurePrivateDirectory(browserMount); err != nil {
+		return "", nil, err
+	}
+	prefix, failure := privateTmpPrefix(tmpDir, visible, append(mounts, "--bind", browserMount, browserState))
+	env := map[string]string{privateTmpError: failure}
+	if failure == "" {
+		policy.PrivateTmp = tmpDir
+		policy.Writable = append(policy.Writable, browserState) // the Task's own directory, mounted there
+		// bwrap denies Chrome its own sandbox; a session per Task separates ports.
+		env["CHROME_DEVTOOLS_AXI_CHROME_ARGS"] = strings.TrimSpace(userEnvironment("CHROME_DEVTOOLS_AXI_CHROME_ARGS") + " --no-sandbox")
+		env["CHROME_DEVTOOLS_AXI_SESSION"] = fmt.Sprintf("posse-%x", sha256.Sum256([]byte(taskHome)))[:18]
+	}
+	return prefix, env, nil
+}
 
 // privateTmpPreflight lets strict refuse before Posse changes the Task.
 func (s *Service) privateTmpPreflight(home string, project store.Project, mode string) error {
