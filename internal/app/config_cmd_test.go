@@ -471,7 +471,7 @@ func TestContextPrintsOnlyForRecordedPane(t *testing.T) {
 	if code := cli.Run([]string{"_context"}); code != 0 {
 		t.Fatalf("Worker context failed: %s", errorsOut)
 	}
-	if got, want := output.String(), "role: worker\nproject: shop\ntask: t1\nstate: active\nnext: Run `posse brief` to read your launch Brief and continue\n"; got != want {
+	if got, want := output.String(), "role: worker\nproject: shop\ntask: t1\nstate: active\nnext: Follow your launch prompt; run `posse brief` only if your Brief is not in context (as after a compaction)\n"; got != want {
 		t.Fatalf("Worker context = %q, want %q", got, want)
 	}
 	output.Reset()

@@ -53,7 +53,7 @@ func (s *Service) context(ctx *axi.Context, args []string) error {
 			{Key: "project", Value: project.Name},
 			{Key: "task", Value: taskIDString(task.Seq)},
 			{Key: "state", Value: string(task.State)},
-			{Key: "next", Value: "Run `posse brief` to read your launch Brief and continue"},
+			{Key: "next", Value: "Follow your launch prompt; run `posse brief` only if your Brief is not in context (as after a compaction)"},
 		})
 		return nil
 	}
