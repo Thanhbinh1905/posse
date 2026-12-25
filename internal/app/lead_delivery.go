@@ -140,6 +140,8 @@ func (s *Service) leadLaunchWith(home string, project store.Project, cfg config.
 			return leadLaunch{}, err
 		}
 		launch.Args = append(launch.Args, "--plugin-dir", skills.ClaudePluginDir, "--plugin-dir", filepath.Join(lowkey, "claude_lowkey"))
+		// Claude Code takes the last --autocompact, so the User's harness.claude.args win.
+		launch.Args = append([]string{"--autocompact", "250000"}, launch.Args...)
 		launch.Args = prependAttributionArgs(kind, cfg.Profiles[cfg.Lead.Profiles[kind]], launch.Args)
 	}
 	if kind == "opencode" && noticeDelivery(kindConfig) == config.NoticeDeliveryOpenCodePlugin {
