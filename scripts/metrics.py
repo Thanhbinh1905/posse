@@ -7,7 +7,8 @@ closes, in the week Posse recorded it.
 
 Rework is the share of the lines a Task merged that a later `fix` commit on the
 same branch changed or deleted within 7 days. --cases lists each one. Git is
-read as it is on disk: nothing is fetched.
+read as it is on disk: nothing is fetched. A pull request merged by rebase
+counts only its last commit.
 """
 import argparse, collections, datetime, functools, json, os, pathlib, re, sqlite3, subprocess
 
@@ -90,21 +91,24 @@ def quiet_git(root, *args):
 def merged_commits(db):
     """Group what Tasks merged by repository and branch, reading each repository from its newest clone."""
     rows = db.execute(
-        "select p.name, p.root, m.name, m.path, coalesce(nullif(tm.target_branch, ''), m.default_branch), tm.landed_ref"
+        "select p.name, p.root, m.name, m.path, coalesce(nullif(tm.target_branch, ''), m.default_branch), tm.landed_ref,"
+        " tm.landed_ref = tm.gated_sha"
         " from task_members tm join tasks t on t.id = tm.task_id join projects p on p.id = t.project_id"
         " join members m on m.project_id = p.id and m.name = tm.repo"
         " where tm.state = 'merged' and tm.landed_ref != ''").fetchall()
-    groups, remotes, gone = collections.defaultdict(list), {}, []
-    for project, root, member, path, branch, sha in rows:
+    groups, remotes, gone = collections.defaultdict(list), collections.defaultdict(set), []
+    for project, root, member, path, branch, sha, forwarded in rows:
         clone = os.path.normpath(os.path.join(root, path))
         if not os.path.isdir(clone):
-            gone.append((member, branch, (project, clone, sha)))
+            gone.append((member, branch, (project, clone, sha, forwarded)))
             continue
-        remotes[member] = (quiet_git(clone, "remote", "get-url", "origin") or clone).removesuffix(".git")
-        groups[remotes[member], branch].append((project, clone, sha))
+        remote = (quiet_git(clone, "remote", "get-url", "origin") or clone).removesuffix(".git")
+        remotes[member].add(remote)
+        groups[remote, branch].append((project, clone, sha, forwarded))
     # A repository registered again elsewhere still holds what the removed clone merged.
     for member, branch, merge in gone:
-        groups[remotes.get(member, merge[1]), branch].append(merge)
+        found = remotes.get(member, ())
+        groups[next(iter(found)) if len(found) == 1 else merge[1], branch].append(merge)
     return groups
 
 
@@ -116,10 +120,18 @@ def tip(clone, branch):
     return None
 
 
+def before_forward(clone, branch, sha):
+    """Return the target tip a fast-forward to sha replaced, from the reflog of the clone that merged it."""
+    for tip_then in quiet_git(clone, "log", "--walk-reflogs", "--format=%H", f"refs/heads/{branch}", "--").split():
+        if quiet_git(clone, "merge-base", tip_then, sha) != sha:
+            return tip_then
+    return None
+
+
 def removed_lines(root, commit):
     """Yield (path, ranges) for the lines of the first parent that the commit changed or deleted."""
     patch = git(root, "diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
-                "-M", "-U0", f"{commit}^1", commit, "--")
+                "-M", "-U0", "--ignore-submodules=all", f"{commit}^1", commit, "--")
     for part in re.split(r"^diff --git ", patch, flags=re.M)[1:]:
         old = re.search(r"^--- a/(.*?)\t?$", part, re.M)
         ranges = [(start, count or "1") for start, count in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", part, re.M)
@@ -140,24 +152,26 @@ def rework(db):
         _, head, root = max(tips)
         history = set(git(root, "rev-list", "--first-parent", head).split())
         origin, landed = {}, {}
-        for project, _, sha in merges:
-            if sha not in history:
+        for project, clone, sha, forwarded in merges:
+            base = before_forward(clone, branch, sha) if forwarded else f"{sha}^1"
+            if sha not in history or not base:
                 missing += 1
                 continue
             when = int(git(root, "show", "-s", "--format=%ct", sha))
             landed[sha] = project, when
-            origin.update(dict.fromkeys(git(root, "rev-list", sha, f"^{sha}^1").split(), sha))
-            for line in git(root, "diff", "--numstat", "--no-ext-diff", "--no-textconv", f"{sha}^1", sha).splitlines():
+            origin.update(dict.fromkeys(git(root, "rev-list", sha, f"^{base}").split(), sha))
+            for line in git(root, "diff", "--numstat", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", base, sha).splitlines():
                 plus, _, path = line.split("\t", 2)
                 if plus != "-" and not LOCKFILES.search(path):
                     added[week(when), project] += int(plus)
         if not landed:
             continue
         since = min(when for _, when in landed.values())
-        for line in git(root, "log", "--first-parent", f"--since=@{since}", "--format=%H %ct", head).splitlines():
+        for line in git(root, "log", "--first-parent", "--min-parents=1", f"--since=@{since}", "--format=%H %ct", head).splitlines():
             fix, at = line.split()
-            subjects = git(root, "log", "--format=%s", fix, f"^{fix}^1").splitlines()
-            if not any(re.match(r"fix\b", s, re.I) for s in subjects):
+            # A merge is a fix only when everything it brought in is one.
+            subjects = git(root, "log", "--no-merges", "--format=%s", fix, f"^{fix}^1").splitlines()
+            if not subjects or not all(re.match(r"fix\b", s, re.I) for s in subjects):
                 continue
             for path, ranges in removed_lines(root, fix):
                 spans = [arg for start, count in ranges for arg in ("-L", f"{start},+{count}")]
@@ -165,7 +179,7 @@ def rework(db):
                 hits = collections.defaultdict(list)
                 for sha, number in re.findall(r"^([0-9a-f]{40}) \d+ (\d+)", blame, re.M):
                     merge = origin.get(sha)
-                    if merge and merge != fix and int(at) - landed[merge][1] <= WINDOW:
+                    if merge and merge != origin.get(fix) and int(at) - landed[merge][1] <= WINDOW:
                         hits[merge].append(int(number))
                 for merge, numbers in hits.items():
                     project, when = landed[merge]
@@ -257,7 +271,7 @@ def main():
         ("Lines, all Projects", lines),
     ])
     if missing:
-        print(f"\n{missing} merged commits are left out of rework: their branch in the local clone does not hold them.")
+        print(f"\n{missing} merged commits are left out of rework: the local clone does not show what they added.")
     if args.cases:
         print("\nRework cases: merged commit -> fix commit, file and line numbers before the fix")
         last = None
