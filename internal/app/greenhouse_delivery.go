@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/execgroup"
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
@@ -67,6 +69,47 @@ func ensureGreenhouseDaemon(ctx context.Context, db *store.DB, home string, task
 	if err != nil {
 		_, _ = db.RaiseNotice(ctx, store.Notice{ProjectID: task.ProjectID, TaskID: task.ID, Kind: "task_stuck", Summary: fmt.Sprintf("%s cannot be reviewed, because Greenhouse did not start: %v. %s", task.Title, err, fix), DataJSON: `{"posture":"greenhouse_unavailable"}`, CreatedAt: currentTime()}, fmt.Sprintf("greenhouse_unavailable:%d", task.Launches))
 	}
+}
+
+// Greenhouse picks a command plan only after the Worker has finished. An answer
+// that lists no configuration proves nothing, so it admits the Task.
+func requireGreenhousePipeline(ctx context.Context, home, projectName string, target repoTarget) error {
+	origin, _ := gitOutput(ctx, target.Root, "config", "--get", "remote.origin.url")
+	host, path, originErr := remoteRepository(origin)
+	binary, binaryErr := greenhouseBinary(home)
+	_, repoPlanErr := os.Stat(filepath.Join(target.Root, ".greenhouse-pipeline.json"))
+	if originErr != nil || binaryErr != nil || repoPlanErr == nil {
+		return nil
+	}
+	probe, cancel := context.WithTimeout(ctx, externalCommandTimeoutValue())
+	defer cancel()
+	command := execgroup.CommandContext(probe, binary, "axi")
+	command.Dir, command.Stdin = target.Root, strings.NewReader(`{"version":2,"op":"inspect"}`)
+	command.Env = replaceEnvironment(os.Environ(), "PATH", effectiveUserShellPath(home, os.Getenv("PATH")))
+	output, _ := command.Output()
+	var answer struct {
+		Config []struct{ File, Remote, Status string }
+	}
+	if json.Unmarshal(output, &answer) != nil || len(answer.Config) == 0 {
+		return nil
+	}
+	remote, remotes := host+"/"+path, []string{}
+	for _, plan := range answer.Config {
+		if (plan.File == "pipeline.json" || strings.HasPrefix(plan.File, "pipelines/")) && plan.Status != "absent" {
+			remotes = append(remotes, plan.Remote)
+		}
+	}
+	// Greenhouse uses a lone plan that names no remote for every repository.
+	if slices.ContainsFunc(remotes, func(r string) bool { return strings.EqualFold(r, remote) }) || len(remotes) == 1 && remotes[0] == "" {
+		return nil
+	}
+	key := "delivery"
+	if target.Name != projectName {
+		key = "repositories." + target.Name + ".delivery"
+	}
+	return cli.Fail("config_invalid", "Greenhouse has no pipeline for remote "+remote+", so the Task could not be delivered",
+		"Add a plan for this remote as `pipelines/<name>.json` (mode 0600) in GREENHOUSE_HOME, by default ~/.local/state/greenhouse",
+		"Or run `posse config set "+key+" pr --project "+projectName+"`")
 }
 
 // Greenhouse opens pull requests only on github.com.
