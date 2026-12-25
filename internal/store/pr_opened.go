@@ -29,8 +29,7 @@ func (db *DB) CreatePROpenedNoticeOnce(ctx context.Context, projectID, taskID in
 	return rows > 0, err
 }
 
-func (db *DB) WasPublishedHead(ctx context.Context, taskID int64, repo, sha string) (bool, error) {
-	var found bool
-	err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.head_sha') FROM actions WHERE task_id=? AND command='publish' AND json_extract(payload_json,'$.repo')=? ORDER BY id DESC LIMIT 1)=?,0)`, taskID, repo, sha).Scan(&found)
+func (db *DB) WasPublished(ctx context.Context, taskID int64, repo, key, value string) (found bool, err error) {
+	err = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload_json,'$.'||?) FROM actions WHERE task_id=? AND command='publish' AND json_extract(payload_json,'$.repo')=? ORDER BY id DESC LIMIT 1)=?,0)`, key, taskID, repo, value).Scan(&found)
 	return found, err
 }

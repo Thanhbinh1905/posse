@@ -42,8 +42,12 @@ func (s *Service) findOrCreatePullRequest(ctx context.Context, db *store.DB, pro
 
 func updateExistingPullRequest(ctx context.Context, db *store.DB, intent store.Action, forge repositoryForge, homeFor func() (string, error), prURL, currentTitle, currentBody string, task store.Task, project store.Project, member string, description publishDescription, kind string) (string, bool, string, error) {
 	title, body, err := prDetails(ctx, db, project, task, homeFor, member, description)
-	if err != nil {
+	published, publishedErr := db.WasPublished(ctx, task.ID, member, "pr_url", prURL)
+	if err = errors.Join(err, publishedErr); err != nil {
 		return "", false, "", err
+	}
+	if published {
+		title = currentTitle
 	}
 	body, marked := replaceManagedPublishBody(currentBody, body)
 	bodyNotice := ""

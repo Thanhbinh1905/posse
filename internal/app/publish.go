@@ -130,7 +130,7 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		if gitAncestor(out.Context, task.WorktreePath, previousRemoteHead, sha) {
 			return cli.Fail("usage", "publishing this head rewrites no published history", "Run `posse publish` without --rewrite")
 		}
-		published, err := db.WasPublishedHead(out.Context, task.ID, repoFilter, previousRemoteHead)
+		published, err := db.WasPublished(out.Context, task.ID, repoFilter, "head_sha", previousRemoteHead)
 		if err != nil {
 			return err
 		}
