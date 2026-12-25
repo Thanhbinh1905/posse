@@ -346,7 +346,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s for Worker confinement: %w", command, err)
 	}
-	prefix, tmpEnv, err := privateTmpLaunch(&policy, userHome, scratch, taskHome, tmpDir, append(append(visible, home, posse, target), writable...), sshConfigMounts(sshDir))
+	prefix, tmpEnv, err := privateTmpLaunch(&policy, userHome, scratch, taskHome, tmpDir, filepath.Join(harnessCache, "npm"), append(append(visible, home, posse, target), writable...), sshConfigMounts(sshDir))
 	if err != nil {
 		return nil, err
 	}
@@ -372,9 +372,7 @@ func workerConfinementEnvironment(home, sandbox, scratch, taskHome, kind, mode s
 		"GOCACHE":          cache,
 		"GOMODCACHE":       modCache,
 	}
-	for key, value := range workerGitConfigEnvironment() {
-		env[key] = value
-	}
+	maps.Copy(env, workerGitConfigEnvironment())
 	maps.Copy(env, tmpEnv)
 	return env, nil
 }
