@@ -176,6 +176,7 @@ func (s *Service) commands() *axi.Command {
 		{Name: "_daemon", Summary: "Run the Posse daemon of this home.", Handler: s.runDaemon},
 		{Name: "_confine", Summary: "Run a Worker under its confinement policy."},
 		{Name: "_context", Summary: "Print Lead or Worker context inside a posse pane.", Hidden: true, Handler: s.context},
+		{Name: "_guard", Hidden: true, Handler: func(*axi.Context, []string) error { return nil }}, // Hooks installed by v0.34.0 and earlier still call it.
 		{Name: "_pi-lead", Summary: "Write the Pi Lead Notice receiver of this binary and print its path; without --launched, only in a Pi Lead pane whose Notices use the Pi extension.", Hidden: true, Handler: s.piLead},
 		{Name: "_adapter", Hidden: true, Subcommands: []*axi.Command{
 			{Name: "dashboard", Hidden: true, MachineJSON: true, Handler: s.adapterDashboard},
