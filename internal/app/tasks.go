@@ -1302,7 +1302,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			returnErr = cli.Fail("store_error", "the message store could not read or update this instruction", "Run `posse update --integrations --check` to inspect the local store")
 		}
 	}()
-	parsed, err := parseArgs("send", args, map[string]flagSpec{"queue": {boolean: true}, "interrupt": {}, "reason": {}, "file": {}})
+	parsed, err := parseArgs("send", args, map[string]flagSpec{"queue": {boolean: true}, "interrupt": {}, "pause": {boolean: true}, "reason": {}, "file": {}})
 	if err != nil {
 		return err
 	}
@@ -1411,7 +1411,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	}
 	body := strings.Join(parsed.Positionals[1:], " ")
 	if interrupting {
-		return s.sendInterrupt(ctx, db, project, task, interruptMessage, parsed.Flags["reason"], cfg)
+		return s.sendInterrupt(ctx, db, project, task, interruptMessage, parsed.Flags["reason"], parsed.Bool("pause"), cfg)
 	}
 	storedInstruction := ""
 	if fromFile {
@@ -1446,7 +1446,7 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 			}
 		}
 	}
-	messageID, err := db.QueueMessage(ctx.Context, task.ID, body, parsed.Bool("queue"))
+	messageID, err := db.QueueMessage(ctx.Context, task.ID, body, parsed.Bool("queue"), parsed.Bool("pause"))
 	if err != nil && storedInstruction != "" {
 		_ = os.Remove(storedInstruction)
 	}
@@ -1735,16 +1735,16 @@ func (s *Service) interruptTask(ctx context.Context, db *store.DB, task store.Ta
 	}
 }
 
-func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Project, task store.Task, body, sendReason string, cfg config.Config) (returnErr error) {
+func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Project, task store.Task, body, sendReason string, pause bool, cfg config.Config) (returnErr error) {
 	token, err := newDeliveryClaimToken()
 	if err != nil {
 		return err
 	}
 	at := currentTime()
-	messageID, err := db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
+	messageID, err := db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds(), pause)
 	for deadline := time.Now().Add(10 * time.Second); errors.Is(err, store.ErrMessageDeliveryInProgress) && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		at = currentTime()
-		messageID, err = db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds())
+		messageID, err = db.QueueInterruptMessage(ctx.Context, task.ID, body, token, at, at-deliveryClaimTimeout.Milliseconds(), pause)
 	}
 	switch {
 	case errors.Is(err, store.ErrStateRace):

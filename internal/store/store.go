@@ -603,9 +603,9 @@ type Task struct {
 	ShortName     string `toml:"short_name"`
 	State         State  `toml:"state"`
 	CloseReason   string `toml:"close_reason,omitempty"`
-	// Declared is the Worker's current declaration: done, ask or fail. A
-	// declaration stops being current when a later launch starts or a later
-	// Lead message is delivered.
+	// Declared is the current declaration: the Worker's done, ask or fail, or
+	// the Lead's paused. A declaration stops being current when a later launch
+	// starts or a later Lead message is delivered.
 	Declared string `toml:"declared,omitempty"`
 	// Merging is true while a merge action is pending or a current done has a
 	// recorded merge head.
@@ -1439,12 +1439,12 @@ type Signal struct {
 	At       int64
 }
 
-func (db *DB) QueueMessage(ctx context.Context, taskID int64, body string, waitForIdle bool) (int64, error) {
-	result, err := db.ExecContext(ctx, `INSERT INTO messages(task_id, body, created_at, status, wait_for_idle)
-SELECT ?, ?, ?, 'queued', ?
+func (db *DB) QueueMessage(ctx context.Context, taskID int64, body string, waitForIdle bool, pause ...bool) (int64, error) {
+	result, err := db.ExecContext(ctx, `INSERT INTO messages(task_id, body, created_at, status, wait_for_idle, pause)
+SELECT ?, ?, ?, 'queued', ?, ?
 WHERE EXISTS (
     SELECT 1 FROM tasks WHERE id=? AND state='active'
-)`, taskID, body, time.Now().UnixMilli(), waitForIdle, taskID)
+)`, taskID, body, time.Now().UnixMilli(), waitForIdle, slices.Contains(pause, true), taskID)
 	if err != nil {
 		return 0, err
 	}
@@ -1484,7 +1484,7 @@ func (db *DB) OldestSteerableQueuedMessage(ctx context.Context, taskID int64) (M
 
 // QueueInterruptMessage claims the Task's queued messages and the new redirect
 // in one transaction, preventing background delivery from racing the abort.
-func (db *DB) QueueInterruptMessage(ctx context.Context, taskID int64, body, token string, at, activeBefore int64) (int64, error) {
+func (db *DB) QueueInterruptMessage(ctx context.Context, taskID int64, body, token string, at, activeBefore int64, pause ...bool) (int64, error) {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return 0, err
@@ -1510,7 +1510,7 @@ func (db *DB) QueueInterruptMessage(ctx context.Context, taskID int64, body, tok
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET status='claimed',claim_token=?,claimed_at=? WHERE task_id=? AND status='queued'`, token, at, taskID); err != nil {
 		return 0, err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO messages(task_id,body,created_at,status,wait_for_idle,claim_token,claimed_at) VALUES(?,?,?,'interrupting',0,?,?)`, taskID, body, at, token, at)
+	result, err := tx.ExecContext(ctx, `INSERT INTO messages(task_id,body,created_at,status,wait_for_idle,claim_token,claimed_at,pause) VALUES(?,?,?,'interrupting',0,?,?,?)`, taskID, body, at, token, at, slices.Contains(pause, true))
 	if err != nil {
 		return 0, err
 	}
@@ -2086,7 +2086,7 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 			WHERE e.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind='done_refused')
 			AND e.received_at > COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail')),0)
 			AND e.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)),'')
-		FROM tasks t LEFT JOIN events s ON s.id=(SELECT id FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail') ORDER BY id DESC LIMIT 1)
+		FROM tasks t LEFT JOIN events s ON s.id=(SELECT id FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail','paused') ORDER BY id DESC LIMIT 1)
 			AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
 			AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)
 		WHERE t.id IN (SELECT value FROM json_each(?))`, string(encoded))
@@ -2106,7 +2106,7 @@ func (db *DB) loadFacts(ctx context.Context, tasks []Task) error {
 	return rows.Err()
 }
 
-const currentDeclarationSQL = `COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail'))
+const currentDeclarationSQL = `COALESCE((SELECT s.kind FROM events s WHERE s.id=(SELECT MAX(id) FROM events WHERE task_id=t.id AND kind IN ('done','ask','fail','paused'))
 	AND s.received_at > COALESCE((SELECT MAX(created_at) FROM actions WHERE task_id=t.id AND kind IN ('launch','relaunch')),0)
 	AND s.received_at >= COALESCE((SELECT MAX(delivered_at) FROM messages WHERE task_id=t.id),0)),'')`
 
