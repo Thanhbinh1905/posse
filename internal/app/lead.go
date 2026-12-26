@@ -203,7 +203,7 @@ func refuseForeignLeadWorkspace(snapshot herdr.Snapshot, project store.Project, 
 	ownLabel := leadPaneLabel(project.Name)
 	recovery := "Open a new Herdr workspace for this Project, then run `posse up` there"
 	for _, pane := range snapshot.Panes {
-		if pane.Label == "" || pane.Label == ownLabel || !strings.HasPrefix(pane.Label, "posse:") || !strings.HasSuffix(pane.Label, ":lead") {
+		if pane.Label == "" || pane.Label == ownLabel || !strings.HasPrefix(pane.Label, "posse:") || !strings.HasSuffix(pane.Label, ":lead") || !hasLiveAgent(pane) {
 			continue
 		}
 		other := strings.TrimSuffix(strings.TrimPrefix(pane.Label, "posse:"), ":lead")
