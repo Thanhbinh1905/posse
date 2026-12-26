@@ -273,7 +273,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | OpenCode | The Lead plugin runs `posse inbox --wait` on `session.idle` and forwards the output with `session.prompt`. |
 | Any, as fallback | When a row is unclaimed for 30 s, the Lead's last turn boundary is a turn end and its pane is not focused, the daemon types `[posse] <n> items: run posse inbox` once per batch. |
 
-**Notice kinds (15).** Only outcomes and questions:
+**Notice kinds (16).** Only outcomes and questions:
 
 | Kind | Raised when | `once_key` |
 |---|---|---|
@@ -290,6 +290,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | `pr_review_comments` | new review comments on a PR | PR, last comment timestamp and IDs at that timestamp |
 | `pr_closed` | a PR closes unmerged outside Posse | PR |
 | `posse_error` | a daemon step fails 3 times in a row (`gh` auth, fetch, disk, action) | step, first failure id |
+| `sync_lock_held` | Project sync skips a repository lock continuously for 1 min | lock file and first skip time |
 
 **Rejected.**
 - A watch per Project: 7 idle units used 82 h 53 min of CPU in about 102 h (t1457).

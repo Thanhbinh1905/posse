@@ -178,6 +178,7 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	if !s.stopWatchMaintenance(4 * time.Second) {
 		logf("Watch maintenance shutdown timed out")
 	}
+	s.clearSyncLockSkips()
 	return err
 }
 
