@@ -323,9 +323,9 @@ func stopPaneProcessGroups(info paneProcessInfo) error {
 }
 
 func taskProcessAncestors() map[int]struct{} {
-	excluded := map[int]struct{}{os.Getpid(): {}}
-	for _, ancestor := range processAncestors(procRoot, os.Getpid()) {
-		excluded[ancestor.pid] = struct{}{}
+	excluded := map[int]struct{}{}
+	for pid := os.Getpid(); pid > 1; pid = parentPID(procRoot, pid) {
+		excluded[pid] = struct{}{}
 	}
 	return excluded
 }
