@@ -100,20 +100,19 @@ Posse attaches facts to the declaration and does not refuse because of them. It 
 | `no_pr` | `pr` or `greenhouse` delivery and a member with commits has no open PR |
 | `pr_head_differs` | an open PR head differs from the declared head |
 | `no_report` | Research or Review Task without a non-empty `report.md` |
-| `no_verdict` | Review Task without `--verdict` |
 | `skills_unverified` | a configured skill whose use the harness cannot report (section 3) |
 | `greenhouse_not_ready` | a Greenhouse run fails the merge check and the Worker has no step that fixes it |
 
 The `task_done` inbox row shows these facts, so the Lead sees "done, no PR yet" and acts on it.
 
-Waiting Lead instructions refuse every Signal (below). Two checks refuse `done`: I4 and the Greenhouse merge check. Posse refuses with `skills_unused` when both hold:
+Waiting Lead instructions refuse every Signal (below). Three checks refuse `done`: a Review Task without `--verdict`, I4 and the Greenhouse merge check. The verdict check records nothing. Posse refuses with `skills_unused` when both hold:
 
 1. a skill in the Task's frozen `[skills]` list applies (a "when this Task changes code" skill applies only when a member has commits);
 2. the harness reports skill use (section 3) and no launch of this Task recorded that skill.
 
 For `greenhouse` delivery, Posse reads the run with the merge gate's check. It refuses with `gh_failed` when the Worker has a step that can make the run ready, and prints that command.
 
-A refused attempt still writes a `done_refused` event, which `posse status` shows, so a refusal is never silent.
+An attempt refused by the other two checks still writes a `done_refused` event, which `posse status` shows, so a refusal is never silent.
 
 I1, I2 and I3 guard later steps: merge, close and start. A `done` that names a wrong or unpushed head is harmless, because the merge checks the head again. Refusing it early writes nothing and leaves the Lead with no signal at all, the failure point #7 of t1456.
 
