@@ -107,14 +107,11 @@ func processInTask(pid int, home, project string, task store.Task) bool {
 	if processInUnit(pid, taskScopeUnit(home, project, task.Seq)) {
 		return true
 	}
-	if task.ContainmentMarker != "" {
-		environ, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
-		if err == nil && slices.Contains(strings.Split(string(environ), "\x00"), "POSSE_TASK_ID="+task.ContainmentMarker) {
-			return true
-		}
+	if task.ContainmentMarker == "" {
+		return false
 	}
-	cwd, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
-	return err == nil && pathInside(cwd, task.WorktreePath)
+	environ, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
+	return err == nil && slices.Contains(strings.Split(string(environ), "\x00"), "POSSE_TASK_ID="+task.ContainmentMarker)
 }
 
 func (s *Service) stopTaskProcesses(ctx context.Context, home string, project store.Project, task store.Task) error {
@@ -325,14 +322,37 @@ func stopPaneProcessGroups(info paneProcessInfo) error {
 	return nil
 }
 
+func taskProcessAncestors() map[int]struct{} {
+	excluded := map[int]struct{}{os.Getpid(): {}}
+	for _, ancestor := range processAncestors(procRoot, os.Getpid()) {
+		excluded[ancestor.pid] = struct{}{}
+	}
+	return excluded
+}
+
+func currentProcessInTaskScope(home, project string, task store.Task) bool {
+	unit := taskScopeUnit(home, project, task.Seq)
+	for pid := os.Getpid(); pid > 1; pid = parentPID(procRoot, pid) {
+		if processInUnit(pid, unit) {
+			return true
+		}
+	}
+	return false
+}
+
 func taskProcessIDs(home, project string, task store.Task) []int {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
 	}
+	excluded := taskProcessAncestors()
 	pids := []int{}
 	for _, entry := range entries {
-		if pid, err := strconv.Atoi(entry.Name()); err == nil && pid > 1 && processInTask(pid, home, project, task) {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 1 {
+			continue
+		}
+		if _, skip := excluded[pid]; !skip && processInTask(pid, home, project, task) {
 			pids = append(pids, pid)
 		}
 	}

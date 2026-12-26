@@ -2080,21 +2080,25 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if err != nil {
 		return failure(err)
 	}
-	if systemdUserManagerReachable(ctx) {
+	hadTaskProcesses := len(taskProcessIDs(home, project.Name, task)) > 0
+	if systemdUserManagerReachable(ctx) && !currentProcessInTaskScope(home, project.Name, task) {
 		if err := track("scope.stop", func() error {
 			return s.stopTaskScope(ctx, project, task, taskScopeUnit(home, project.Name, task.Seq))
 		}); err != nil {
 			return failure(err)
 		}
+	}
+	if err := track("processes.stop", func() error {
+		return stopMarkedTaskProcesses(home, project.Name, task)
+	}); err != nil {
+		return failure(err)
+	}
+	if hadTaskProcesses {
 		snapshot, err = s.snapshot(ctx)
 		if err != nil {
 			return failure(err)
 		}
 		pane, found = findTaskPane(snapshot.Panes, task)
-	} else if err := track("processes.stop", func() error {
-		return stopMarkedTaskProcesses(home, project.Name, task)
-	}); err != nil {
-		return failure(err)
 	}
 	if found && neverStarted && pane.Agent == "" && !s.paneRefusesAgentStart(ctx, pane.PaneID) {
 		if err := s.stopLaunchShell(ctx, task); err != nil {
