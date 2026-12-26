@@ -127,20 +127,16 @@ import sys
 import termios
 import time
 import tty
-
 pane = os.environ["HERDR_PANE_ID"]
 root = os.environ["POSSE_TEST_ROOT"]
 input_log = os.path.join(root, "fake-agent-input.log")
 key_log = os.path.join(root, "fake-agent-keys.log")
 fd = sys.stdin.fileno()
-
 def report(state):
     subprocess.run(["herdr", "pane", "report-agent", pane, "--source", "posse.fake", "--agent", "pi", "--state", state], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-
 def append(path, value):
     with open(path, "a", encoding="utf-8") as output:
         output.write(value + "\n")
-
 report("idle")
 with open(os.path.join(root, "env-" + pane), "wb") as output:
     output.write(subprocess.check_output(["env"]))
@@ -196,6 +192,10 @@ finally:
 	f.ok(t, f.repo, f.leadEnv, "decide", "1", "Use the new answer")
 	status := f.ok(t, task.Worktree, worker, "status", "t1")
 	returned, err := f.command(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer")
+	for attempt := 0; err != nil && strings.Contains(returned, "intent_active") && attempt < 10; attempt++ {
+		time.Sleep(50 * time.Millisecond)
+		returned, err = f.command(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer")
+	}
 	if !strings.Contains(status, "Use the new answer") || err == nil || !strings.Contains(returned, "Use the new answer") {
 		t.Fatalf("status or done did not print the Decision answer: %v\nstatus: %s\ndone: %s", err, status, returned)
 	}
