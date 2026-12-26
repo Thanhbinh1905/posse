@@ -120,9 +120,12 @@ func terminalUpdateConfirm(out io.Writer, question string) (bool, bool, error) {
 		return false, true, err
 	}
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && err != io.EOF {
+	if err == io.EOF {
+		return false, false, nil
+	}
+	if err != nil {
 		return false, true, err
 	}
 	answer := strings.ToLower(strings.TrimSpace(line))
-	return answer != "n" && answer != "no", true, nil
+	return answer == "" || answer == "y" || answer == "yes", true, nil
 }
