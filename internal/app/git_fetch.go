@@ -16,9 +16,9 @@ const gitFetchAttempts = 4
 
 const gitFetchTimeoutAttempts = 3
 
-// A fetch holding the lock can legitimately run for several seconds, and
-// concurrent Worker publishes routinely queue behind each other.
-var fetchLockWaitBudget = 20 * time.Second
+// A fetch holding the lock can legitimately run for several seconds and retry
+// after a timeout, and concurrent Worker publishes routinely queue behind each other.
+var fetchLockWaitBudget = gitFetchTimeoutAttempts * externalCommandTimeout
 
 const fetchLockBusyReason = "another origin fetch is in progress; retry, or find a stopped one with `fuser` on the lock"
 

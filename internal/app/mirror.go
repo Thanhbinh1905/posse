@@ -72,7 +72,7 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 	if err := os.MkdirAll(filepath.Dir(mirror), 0700); err != nil {
 		return "", err
 	}
-	lock, err := acquireFileLock(ctx, mirror+".lock")
+	lock, err := acquireFileLockWithin(ctx, mirror+".lock", fetchLockWaitBudget)
 	if err != nil {
 		return "", err
 	}
