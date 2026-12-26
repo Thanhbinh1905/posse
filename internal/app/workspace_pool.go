@@ -101,8 +101,13 @@ func cleanWorktree(ctx context.Context, path, clean string) error {
 	if clean == "pristine" {
 		args = []string{"clean", "-fdx"}
 	}
-	if _, err := gitOutput(ctx, path, args...); err != nil {
-		return err
+	if output, err := commandOutputArgs(ctx, path, "git", args...); err != nil {
+		for line := range strings.SplitSeq(output, "\n") {
+			if strings.HasPrefix(line, "warning: failed to remove ") && (strings.HasSuffix(line, ": Permission denied") || strings.HasSuffix(line, ": Operation not permitted")) {
+				return fmt.Errorf("%s: %w", line, os.ErrPermission)
+			}
+		}
+		return fmt.Errorf("git clean: %w: %s", err, strings.TrimSpace(output))
 	}
 	status, err := gitStatusOutput(ctx, path, "--porcelain")
 	if err != nil {
@@ -216,10 +221,8 @@ func makeSandboxTreeWritable(path string) error {
 		}
 		return nil
 	}
-	if info.Mode().Perm()&0o700 != 0o700 {
-		if err := os.Chmod(path, info.Mode()|0o700); err != nil {
-			return err
-		}
+	if err := os.Chmod(path, info.Mode()|0o700); err != nil {
+		return err
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {

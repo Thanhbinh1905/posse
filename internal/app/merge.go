@@ -949,7 +949,7 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, s.teardownIncomplete(ctx, db, project, task, "Sandbox release", err)
 	}
 	result.Panes = paneResult
-	retained, err := db.NoticeOnceExists(ctx, task.ID, "task_stuck", retainedCheckoutNotice)
+	retained, err := hasRetainedCheckout(ctx, db, task.ID)
 	if err != nil {
 		return result, s.teardownIncomplete(ctx, db, project, task, "Sandbox retention", err)
 	}

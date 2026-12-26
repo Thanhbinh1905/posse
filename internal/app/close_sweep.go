@@ -27,20 +27,31 @@ func (s *Service) releaseTaskSandbox(ctx context.Context, db *store.DB, project 
 		if err != nil {
 			return err
 		}
+		keepRoot := false
 		for _, member := range members {
-			retained, err := s.removeTaskPath(ctx, db, project, task, member.repo.WorktreePath, true)
-			if err != nil || retained {
+			path := member.repo.WorktreePath
+			if !pathWithin(task.WorktreePath, path) {
+				return fmt.Errorf("member checkout is outside the Task Sandbox: %s", path)
+			}
+			retained, err := s.removeTaskPath(ctx, db, project, task, path, true)
+			if err != nil {
 				return err
+			}
+			if retained {
+				keepRoot = true
+				continue
 			}
 			if _, err := gitOutput(ctx, member.target.Root, "worktree", "prune"); err != nil {
 				return err
 			}
 		}
-		_, err = s.removeTaskPath(ctx, db, project, task, filepath.Dir(task.WorktreePath), false)
+		if !keepRoot {
+			_, err = s.removeTaskPath(ctx, db, project, task, filepath.Dir(task.WorktreePath), false)
+		}
 		return err
 	} else if project.HasMembers() {
 		if err := releaseWorkspaceSandbox(ctx, db, project, task, clean, s.removeSandbox); err != nil {
-			if permissionFailure(err) {
+			if errors.Is(err, fs.ErrPermission) {
 				return retainCheckout(ctx, db, project, task, task.WorktreePath, err)
 			}
 			if breakErr := reportBrokenSandbox(ctx, db, project, task, err); breakErr != nil {
@@ -82,11 +93,6 @@ func (s *Service) removeTaskWorktree(ctx context.Context, db *store.DB, project 
 
 func removeTaskHarnessState(home string, project store.Project, task store.Task) error {
 	return removeTree(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "harness-home"))
-}
-
-func permissionFailure(err error) bool {
-	message := strings.ToLower(fmt.Sprint(err))
-	return errors.Is(err, fs.ErrPermission) || strings.Contains(message, "permission denied") || strings.Contains(message, "operation not permitted")
 }
 
 const localDocker = "--host=unix:///var/run/docker.sock"
@@ -138,15 +144,15 @@ func retainCheckout(ctx context.Context, db *store.DB, project store.Project, ta
 	return retainTaskPath(ctx, db, project, task, path, cause, help, true)
 }
 
-const retainedCheckoutNotice = "teardown_checkout_retained"
-
 func retainTaskPath(ctx context.Context, db *store.DB, project store.Project, task store.Task, path string, cause error, help string, checkout bool) error {
-	key := "teardown_path_retained:" + path
-	if checkout {
-		key = retainedCheckoutNotice
-	}
 	summary := fmt.Sprintf("%s retained files at %s: %v. %s", taskIDString(task.Seq), path, cause, help)
-	return db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_stuck", Summary: summary, DataJSON: `{"posture":"teardown_path_retained"}`, CreatedAt: currentTime()}, key)
+	return db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_stuck", Summary: summary, DataJSON: fmt.Sprintf(`{"checkout_retained":%t}`, checkout), CreatedAt: currentTime()}, "teardown_path_retained:"+path)
+}
+
+func hasRetainedCheckout(ctx context.Context, db *store.DB, taskID int64) (bool, error) {
+	var retained bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM inbox WHERE task_id=? AND kind='task_stuck' AND json_valid(data_json) AND json_extract(data_json,'$.checkout_retained')=1)`, taskID).Scan(&retained)
+	return retained, err
 }
 
 // removeTree removes path even where a Worker left directories without write
@@ -248,7 +254,7 @@ func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, proje
 			continue
 		}
 		if task.State == store.StateClosed {
-			retained, err := db.NoticeOnceExists(ctx, task.ID, "task_stuck", retainedCheckoutNotice)
+			retained, err := hasRetainedCheckout(ctx, db, task.ID)
 			if err != nil {
 				return err
 			}

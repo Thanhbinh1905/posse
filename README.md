@@ -74,6 +74,8 @@ When a merged Task's cleanup is still running after 10 seconds, `posse merge` an
 
 `posse close <task> --keep-branch` keeps the local Task branch, and a retry of a failed cleanup keeps it too. Approved discard Decisions retain that choice.
 
+If host permissions block removal of Task scratch or a clean checkout, Posse tries the local Docker socket with `alpine:3.21`. If cleanup still fails, close finishes and `posse inbox` names the retained path, the error, and how to remove the files. Posse keeps the checkout and branch when it cannot verify that the checkout is clean.
+
 `posse close`, `posse merge`, and `posse down --execute` report `branch_removed` from what Git holds; Workspace Projects include one `member_branches` row per repository. `posse down --execute` reports each torn-down Task with its branch state.
 
 Posse does not restore a branch that an earlier cleanup removed. When a discard saves a bundle of the work, Posse prints the commands to restore it.
