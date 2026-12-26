@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -51,14 +52,14 @@ func safeAttachmentDestination(root, path string) error {
 
 const explicitAttachmentMaxBytes = 10 << 20
 
-func saveExplicitAttachments(task store.Task, home string, project store.Project, supplied []string) error {
+func saveExplicitAttachments(task store.Task, home string, project store.Project, supplied []string) ([]string, error) {
 	worktree, err := filepath.EvalSymlinks(task.WorktreePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	scratch, err := validatedTaskScratchRoot(home, project, task)
 	if err != nil {
-		return fmt.Errorf("invalid Task scratch directory: %w", err)
+		return nil, fmt.Errorf("invalid Task scratch directory: %w", err)
 	}
 	destination := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
 	type attachmentCopy struct {
@@ -71,7 +72,7 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 	for _, suppliedPath := range supplied {
 		path, err := filepath.Abs(suppliedPath)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if parent, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
 			path = filepath.Join(parent, filepath.Base(path))
@@ -81,11 +82,11 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			root, prefix = scratch, "scratch"
 		}
 		if !workspaceRelativePathWithin(root, path) {
-			return fmt.Errorf("attachment must stay inside the Worker's worktree (Sandbox) or this Task's scratch directory")
+			return nil, fmt.Errorf("attachment must stay inside the Worker's worktree (Sandbox) or this Task's scratch directory")
 		}
 		relative, err := filepath.Rel(root, path)
 		if err != nil || relative == "." || isGitMetadataPath(relative) {
-			return fmt.Errorf("invalid attachment %q", suppliedPath)
+			return nil, fmt.Errorf("invalid attachment %q", suppliedPath)
 		}
 		err = filepath.WalkDir(path, func(source string, entry os.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -125,13 +126,16 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			if targets[target] {
 				return fmt.Errorf("attachment %q conflicts with another supplied attachment", name)
 			}
+			contents, err := os.ReadFile(resolvedSource)
+			if err != nil {
+				return err
+			}
+			if saved, err := os.ReadFile(target); err == nil && bytes.Equal(saved, contents) {
+				return nil
+			}
 			if _, err := os.Lstat(target); err == nil {
 				return fmt.Errorf("attachment %q conflicts with an existing saved file", name)
 			} else if !os.IsNotExist(err) {
-				return err
-			}
-			contents, err := os.ReadFile(resolvedSource)
-			if err != nil {
 				return err
 			}
 			copies = append(copies, attachmentCopy{target: target, contents: contents})
@@ -139,22 +143,26 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			return nil
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	var written []string
 	for _, copy := range copies {
 		if err := writeFile(copy.target, copy.contents); err != nil {
-			for _, path := range written {
-				if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
-					err = errors.Join(err, removeErr)
-				}
-			}
-			return err
+			return nil, errors.Join(err, removeFiles(written))
 		}
 		written = append(written, copy.target)
 	}
-	return nil
+	return written, nil
+}
+
+func removeFiles(paths []string) (err error) {
+	for _, path := range paths {
+		if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
+			err = errors.Join(err, removeErr)
+		}
+	}
+	return err
 }
 
 func walkReportFiles(root string, visit func(path, relative string) error) error {
