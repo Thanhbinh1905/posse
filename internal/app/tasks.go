@@ -1457,6 +1457,11 @@ func (s *Service) send(ctx *axi.Context, args []string) (returnErr error) {
 	if err != nil {
 		return err
 	}
+	if relaunching, err := relaunchInProgress(ctx.Context, db, task.ID); err != nil {
+		return err
+	} else if task.Done() && relaunching {
+		return ctx.Print(workerReopeningQueued(task, messageID))
+	}
 	// The instruction is already queued, so a failed record must not fail the send.
 	if parsed.Bool("queue") {
 		if err := s.regenerateProjects(ctx.Context, db); err != nil {
