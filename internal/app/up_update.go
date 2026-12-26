@@ -30,9 +30,12 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 	if s.herdrContext == nil || !s.herdrContext() {
 		return s.upCore(ctx, parsed)
 	}
-	known, err := s.offerUpUpdate(ctx, args)
-	if err != nil {
-		return err
+	if err := s.refreshUpdateCache(ctx.Context); err != nil {
+		fmt.Fprintln(ctx.ErrOut, "Could not check for a Posse update:", err)
+	}
+	known, updateErr := s.offerUpUpdate(ctx, args)
+	if updateErr != nil {
+		fmt.Fprintln(ctx.ErrOut, updateErr)
 	}
 	err = s.upCore(ctx, parsed)
 	if !known {
@@ -51,12 +54,17 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
-	if s.currentVersion() == "dev" {
+	cache, known := s.readUpdateCache()
+	release := cache.Release
+	devBuild := s.currentVersion() == "dev"
+	if !known || (!devBuild && !newerVersion(s.currentVersion(), release.Tag)) || cache.Declined == release.Tag {
 		return false, nil
 	}
-	release, known := s.readCachedRelease()
-	if !known || !newerVersion(s.currentVersion(), release.Tag) {
-		return false, nil
+	if devBuild {
+		includes, err := s.releaseIncludesBuild(ctx.Context, release.Tag)
+		if err != nil || !includes {
+			return false, nil
+		}
 	}
 	home, err := s.homePath()
 	if err != nil {
@@ -69,13 +77,22 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 	if confirm == nil {
 		confirm = terminalUpdateConfirm
 	}
-	summary := clipRunes(strings.Join(strings.Fields(release.Body), " "), 240)
-	question := fmt.Sprintf("Posse %s is available (current %s). %s\nUpdate before starting the Lead?", release.Tag, s.currentVersion(), summary)
+	question := fmt.Sprintf("Posse %s is available (you have %s).\n  https://github.com/Thanhbinh1905/posse/releases/tag/%s\nUpdate now, then open the Lead?", release.Tag, s.currentVersion(), release.Tag)
 	yes, interactive, err := confirm(ctx.ErrOut, question)
 	if err != nil {
 		return true, err
 	}
 	if !interactive || !yes {
+		if interactive {
+			cache.Declined = release.Tag
+			home, err := s.homePath()
+			if err != nil {
+				return true, err
+			}
+			if err := writeUpdateCache(home, cache); err != nil {
+				return true, err
+			}
+		}
 		return true, nil
 	}
 	var installed updateInstallResult
@@ -99,7 +116,7 @@ func terminalUpdateConfirm(out io.Writer, question string) (bool, bool, error) {
 	if !isatty.IsTerminal(os.Stdin.Fd()) || !isatty.IsTerminal(os.Stdout.Fd()) {
 		return false, false, nil
 	}
-	if _, err := fmt.Fprint(out, question+" [y/N] "); err != nil {
+	if _, err := fmt.Fprint(out, question+" [Y/n] "); err != nil {
 		return false, true, err
 	}
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -107,5 +124,5 @@ func terminalUpdateConfirm(out io.Writer, question string) (bool, bool, error) {
 		return false, true, err
 	}
 	answer := strings.ToLower(strings.TrimSpace(line))
-	return answer == "y" || answer == "yes", true, nil
+	return answer != "n" && answer != "no", true, nil
 }

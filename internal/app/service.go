@@ -31,6 +31,7 @@ type Service struct {
 	storeBusyTimeout     time.Duration
 	updateURL            string
 	updateClient         *http.Client
+	updateCheckAttempt   time.Time
 	Herdr                herdr.Adapter
 	Progress             runtime.ProgressSource
 	herdrContext         func() bool

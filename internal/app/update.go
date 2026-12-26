@@ -48,8 +48,9 @@ type githubCommitComparison struct {
 }
 
 type updateCache struct {
-	Checked time.Time     `json:"checked"`
-	Release githubRelease `json:"release"`
+	Checked  time.Time     `json:"checked"`
+	Release  githubRelease `json:"release"`
+	Declined string        `json:"declined,omitempty"`
 }
 
 type updateConfigRepair struct {
@@ -116,17 +117,43 @@ func (s *Service) releaseIncludesBuild(ctx context.Context, tag string) (bool, e
 	}
 	return comparison.Status == "identical" || comparison.Status == "ahead", nil
 }
-func (s *Service) readCachedRelease() (githubRelease, bool) {
+func (s *Service) readUpdateCache() (updateCache, bool) {
 	home, err := s.homePath()
 	if err != nil {
-		return githubRelease{}, false
+		return updateCache{}, false
 	}
 	data, _ := os.ReadFile(filepath.Join(home, "update-check.json"))
 	var cache updateCache
-	if json.Unmarshal(data, &cache) == nil && time.Since(cache.Checked) >= 0 && time.Since(cache.Checked) < 24*time.Hour {
-		return cache.Release, cache.Release.Tag != ""
+	if json.Unmarshal(data, &cache) != nil {
+		return updateCache{}, false
 	}
-	return githubRelease{}, false
+	return cache, cache.Release.Tag != "" && time.Since(cache.Checked) >= 0
+}
+
+func (s *Service) readCachedRelease() (githubRelease, bool) {
+	cache, ok := s.readUpdateCache()
+	return cache.Release, ok && time.Since(cache.Checked) >= 0 && time.Since(cache.Checked) < 24*time.Hour
+}
+
+func (s *Service) refreshUpdateCache(ctx context.Context) error {
+	home, err := s.homePath()
+	if err != nil {
+		return err
+	}
+	cache, ok := s.readUpdateCache()
+	if ok && time.Since(cache.Checked) >= 0 && time.Since(cache.Checked) < 24*time.Hour {
+		return nil
+	}
+	if time.Since(s.updateCheckAttempt) < 24*time.Hour {
+		return nil
+	}
+	s.updateCheckAttempt = time.Now()
+	release, err := s.fetchRelease(ctx, "")
+	if err != nil {
+		return err
+	}
+	cache.Checked, cache.Release = time.Now(), release
+	return writeUpdateCache(home, cache)
 }
 
 func writeUpdateCache(home string, cache updateCache) error {
@@ -184,7 +211,9 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 	}
 	if parsed.Bool("check") {
 		if tag == "" {
-			if err := writeUpdateCache(home, updateCache{Checked: time.Now(), Release: release}); err != nil {
+			cache, _ := s.readUpdateCache()
+			cache.Checked, cache.Release = time.Now(), release
+			if err := writeUpdateCache(home, cache); err != nil {
 				return cli.Fail("update_failed", "could not save the release check: "+err.Error(), "Retry `posse update --check`").WithRetry(true)
 			}
 		}
@@ -248,11 +277,6 @@ func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) erro
 		} else if !store.IsNotFound(err) {
 			return cli.Fail("update_failed", "posse cannot verify the pane's role", updateInstallHelp)
 		}
-		if _, err := s.projectByLeadPane(ctx, db, paneID); err == nil {
-			return cli.Fail("update_failed", "a Lead pane cannot install a Posse update", updateInstallHelp)
-		} else if !store.IsNotFound(err) {
-			return cli.Fail("update_failed", "posse cannot verify the pane's role", updateInstallHelp)
-		}
 	}
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
@@ -264,7 +288,7 @@ func (s *Service) requireUserUpdateCaller(ctx context.Context, home string) erro
 		}
 		// Herdr sets agent_status to "unknown" on plain shell panes, so only
 		// a detected agent marks an agent pane.
-		if pane.Agent != "" {
+		if hasLiveAgent(pane) {
 			return cli.Fail("update_failed", "an agent pane cannot install a Posse update", updateInstallHelp)
 		}
 		return nil

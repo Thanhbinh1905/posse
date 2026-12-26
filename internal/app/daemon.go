@@ -97,6 +97,9 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	databaseChanged := watchFile(db.Path)
 	changed := func() bool { return executableChanged() || databaseChanged() }
 	err = daemon.Run(runCtx, home, changed, func(passContext context.Context, requested bool) (bool, error) {
+		if err := s.refreshUpdateCache(passContext); err != nil {
+			logf("check for Posse update: %v", err)
+		}
 		projects, err := db.Projects(passContext)
 		if err != nil {
 			return true, err

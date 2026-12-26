@@ -101,7 +101,7 @@ func TestUpOffersUpdateBeforeRegistrationThenReexecsExactArguments(t *testing.T)
 	prompted := 0
 	service.updateConfirm = func(_ io.Writer, question string) (bool, bool, error) {
 		prompted++
-		if !strings.Contains(question, "v0.2.0") || !strings.Contains(question, "repaired startup") {
+		if !strings.Contains(question, "v0.2.0") || !strings.Contains(question, "https://github.com/Thanhbinh1905/posse/releases/tag/v0.2.0") || strings.Contains(question, "repaired startup") {
 			t.Fatalf("prompt: %s", question)
 		}
 		return true, true, nil
@@ -209,26 +209,26 @@ func TestUpDoesNotOfferUpdateInsideExistingLeadTurn(t *testing.T) {
 	}
 }
 
-func TestUpUpdateMigrationRefusalDoesNotRegisterOrReplaceBinary(t *testing.T) {
+func TestUpFailedUpdateRestoresBinaryAndSchedulesLead(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("uses a shell fixture")
 	}
-	home, binary, url, closeServer, _ := upReleaseFixture(t, "#!/bin/sh\necho 'migrations require no live Tasks' >&2\nexit 7\n")
+	home, binary, url, closeServer, _ := upReleaseFixture(t, "#!/bin/sh\ncase \"$1\" in _update-preflight) exit 0;; update) echo 'migrations require no live Tasks' >&2; exit 7;; *) exit 1;; esac\n")
 	defer closeServer()
 	service := testService(home, nil)
 	service.Version = "0.1.0"
 	service.updateURL = url
 	seedCachedRelease(t, service)
 	userShellUpdatePane(t, service)
+	t.Setenv("HERDR_WORKSPACE_ID", "w1")
 	service.updateConfirm = func(io.Writer, string) (bool, bool, error) { return true, true, nil }
-	code, output := runCLI(t, service, "up")
-	if code != 1 || !strings.Contains(output, "migration_failed") || !strings.Contains(output, "live Tasks") {
-		t.Fatalf("up: %d %s", code, output)
+	if code, output := runCLI(t, service, "up", "--yes", "--claude"); code != 0 || !strings.Contains(output, "migrations require no live Tasks") || !strings.Contains(output, "lead: starting") || service.pendingLead == nil {
+		t.Fatalf("up did not report the failed update and schedule the Lead: %d %s", code, output)
 	}
 	if data, err := os.ReadFile(binary); err != nil || string(data) != "old executable" {
 		t.Fatalf("replaced binary: %v %s", err, data)
 	}
-	if _, err := os.Stat(filepath.Join(home, "posse.db")); !os.IsNotExist(err) {
-		t.Fatalf("registered before migration check: %v", err)
+	if _, err := os.Stat(filepath.Join(home, "posse.db")); err != nil {
+		t.Fatalf("Lead setup was not scheduled after update failure: %v", err)
 	}
 }
