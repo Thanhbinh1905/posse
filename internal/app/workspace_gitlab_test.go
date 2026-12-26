@@ -14,7 +14,7 @@ import (
 
 func TestWorkspaceGitLabMemberMergesOnlyAfterEveryMember(t *testing.T) {
 	t.Setenv("POSSE_TEST_GLAB_BASE_BRANCH", "staging")
-	f := newWorkspaceMergeFixture(t, "delivery = \"pr\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
+	f := newWorkspaceMergeFixture(t, "delivery = \"pr\"\n[repositories.worker]\nforge = \"gitlab\"\n", []string{"worker", "e2e-tool"}, []string{"worker", "e2e-tool"})
 	fake, ok := f.service.Herdr.(*herdr.Fake)
 	if !ok {
 		t.Fatal("fixture does not use the fake Herdr adapter")
@@ -34,7 +34,7 @@ case "$*" in
   *"/approvals"*) printf '{"approved":true,"approvals_left":0}\n' ;;
   *"/merge_requests/17/discussions?per_page=100"*) cat "$POSSE_TEST_GLAB_DISCUSSIONS" ;;
   *"/merge_requests/17"*) cat "$POSSE_TEST_GLAB_STATE" ;;
-  "mr create "*) printf 'https://gitlab.com/group/worker/-/merge_requests/17\n' ;;
+  "mr create "*) printf 'https://gitlab.example.com/group/worker/-/merge_requests/17\n' ;;
   "mr merge "*)
     if [ "${POSSE_TEST_GLAB_MERGE_CONFIRMS:-0}" = "1" ]; then
       python3 - "$POSSE_TEST_GLAB_STATE" "$POSSE_TEST_GLAB_MERGE_COMMIT" <<'PY'
@@ -60,9 +60,9 @@ esac
 	worker := filepath.Join(f.workspace, "worker")
 	gitTest(t, worker, "branch", "staging", "main")
 	gitTest(t, worker, "push", "origin", "staging")
-	gitTest(t, worker, "remote", "set-url", "origin", "https://gitlab.com/group/worker.git")
+	gitTest(t, worker, "remote", "set-url", "origin", "https://gitlab.example.com/group/worker.git")
 	gitTest(t, worker, "config", "remote.origin.pushurl", filepath.Join(f.root, "remotes", "worker.git"))
-	gitTest(t, worker, "config", "url.file://"+filepath.Join(f.root, "remotes", "worker.git")+".insteadOf", "https://gitlab.com/group/worker.git")
+	gitTest(t, worker, "config", "url.file://"+filepath.Join(f.root, "remotes", "worker.git")+".insteadOf", "https://gitlab.example.com/group/worker.git")
 	if _, err := f.db.ExecContext(context.Background(), `UPDATE task_members SET target_branch='staging' WHERE task_id=? AND repo='worker'`, f.task.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ esac
 	branch := strings.TrimSpace(gitTest(t, memberWorktree, "branch", "--show-current"))
 	targetBranch := "staging"
 	writeMR := func(mrState, pipeline string) {
-		mr := map[string]any{"web_url": "https://gitlab.com/group/worker/-/merge_requests/17", "state": mrState, "sha": head, "source_branch": branch, "target_branch": targetBranch, "source_project_id": 7, "target_project_id": 7, "detailed_merge_status": "mergeable", "head_pipeline": map[string]any{"status": pipeline}}
+		mr := map[string]any{"web_url": "https://gitlab.example.com/group/worker/-/merge_requests/17", "state": mrState, "sha": head, "source_branch": branch, "target_branch": targetBranch, "source_project_id": 7, "target_project_id": 7, "detailed_merge_status": "mergeable", "head_pipeline": map[string]any{"status": pipeline}}
 		if mrState == "merged" {
 			mr["merge_commit_sha"] = head
 		}
@@ -92,15 +92,15 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("PWD", f.task.WorktreePath)
-	if code := f.run("publish", "--repo", "worker", "Worker summary"); code != 0 || !strings.Contains(f.out.String(), "https://gitlab.com/group/worker/-/merge_requests/17") {
+	if code := f.run("publish", "--repo", "worker", "Worker summary"); code != 0 || !strings.Contains(f.out.String(), "https://gitlab.example.com/group/worker/-/merge_requests/17") {
 		t.Fatalf("publish MR: %d %s repos=%#v", code, f.out.String(), f.repos())
 	}
 	listPath := filepath.Join(f.root, "open-mrs.json")
-	if err := os.WriteFile(listPath, []byte(`[{"web_url":"https://gitlab.com/group/worker/-/merge_requests/17","sha":"`+head+`","source_branch":"`+branch+`","target_branch":"staging","source_project_id":7,"target_project_id":7,"title":"old title","description":"Human note\n<!-- posse:publish:start -->\nold Posse text\n<!-- posse:publish:end -->\nHuman note after"}]`), 0o600); err != nil {
+	if err := os.WriteFile(listPath, []byte(`[{"web_url":"https://gitlab.example.com/group/worker/-/merge_requests/17","sha":"`+head+`","source_branch":"`+branch+`","target_branch":"staging","source_project_id":7,"target_project_id":7,"title":"old title","description":"Human note\n<!-- posse:publish:start -->\nold Posse text\n<!-- posse:publish:end -->\nHuman note after"}]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("POSSE_TEST_GLAB_LIST", listPath)
-	if code := f.run("publish", "--repo", "worker", "Worker summary"); code != 0 || !strings.Contains(f.out.String(), "https://gitlab.com/group/worker/-/merge_requests/17") {
+	if code := f.run("publish", "--repo", "worker", "Worker summary"); code != 0 || !strings.Contains(f.out.String(), "https://gitlab.example.com/group/worker/-/merge_requests/17") {
 		t.Fatalf("republish MR: %d %s", code, f.out.String())
 	}
 	calls, err := os.ReadFile(log)
@@ -204,9 +204,9 @@ esac
 	if err := f.service.autoTeardownMergedTasks(context.Background(), f.db, f.project, f.config(), 0); err != nil {
 		t.Fatalf("teardown merged workspace Task: %v", err)
 	}
-	if f.state() != stateTornDown {
+	if branches := gitTest(t, worker, "ls-remote", "--heads", "origin", "refs/heads/posse/t1"); f.state() != stateTornDown || strings.TrimSpace(branches) != "" {
 		notices, _ := f.db.Notices(context.Background(), f.project.ID, false)
-		t.Fatalf("merged workspace Task was not torn down: state=%s notices=%+v", f.state(), notices)
+		t.Fatalf("merged GitLab Task cleanup failed: state=%s branches=%s notices=%+v", f.state(), branches, notices)
 	}
 	invocations, err := os.ReadFile(log)
 	if err != nil || !strings.Contains(string(invocations), "--sha "+head) || !strings.Contains(string(invocations), "--auto-merge=false") {
