@@ -62,6 +62,10 @@ func closedWorkLanded(ctx context.Context, db *store.DB, project store.Project, 
 	if path == "" {
 		return nil
 	}
+	// An interrupted teardown leaves members it already removed: no work is left there.
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil
+	}
 	if prURL != "" {
 		var observation store.PRObservation
 		var err error
