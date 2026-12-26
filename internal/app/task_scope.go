@@ -135,7 +135,7 @@ func (s *Service) stopTaskProcesses(ctx context.Context, home string, project st
 	if scoped {
 		return nil
 	}
-	return stopMarkedTaskProcesses(home, project.Name, task)
+	return stopMarkedTaskProcesses(home, project.Name, task, 0)
 }
 
 // The handle pins the process before the recheck, so a reused pid is not signalled.
@@ -149,13 +149,13 @@ func signalTaskProcess(pid int, home, project string, task store.Task, signal sy
 }
 
 // Processes outside the pane's groups can still write after the shell exits.
-func stopMarkedTaskProcesses(home, project string, task store.Task) error {
-	pids, grace := taskProcessIDs(home, project, task), agentStopGrace
+func stopMarkedTaskProcesses(home, project string, task store.Task, keepShell int) error {
+	pids, grace := taskProcessIDs(home, project, task, keepShell), agentStopGrace
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		for _, pid := range pids {
 			signalTaskProcess(pid, home, project, task, signal) // A failure leaves it listed below.
 		}
-		for deadline := time.Now().Add(grace); len(pids) > 0 && time.Now().Before(deadline); pids = taskProcessIDs(home, project, task) {
+		for deadline := time.Now().Add(grace); len(pids) > 0 && time.Now().Before(deadline); pids = taskProcessIDs(home, project, task, keepShell) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		grace = taskScopeStopTimeout
@@ -324,14 +324,19 @@ func stopPaneProcessGroups(info paneProcessInfo) error {
 	return nil
 }
 
-func taskProcessIDs(home, project string, task store.Task) []int {
+func taskProcessIDs(home, project string, task store.Task, keepShell int) []int {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
 	}
+	excluded := map[int]bool{keepShell: true}
+	for pid := os.Getpid(); pid > 1; pid = parentPID(procRoot, pid) {
+		excluded[pid] = true
+	}
 	pids := []int{}
 	for _, entry := range entries {
-		if pid, err := strconv.Atoi(entry.Name()); err == nil && pid > 1 && processInTask(pid, home, project, task) {
+		pid, err := strconv.Atoi(entry.Name())
+		if err == nil && pid > 1 && !excluded[pid] && processInTask(pid, home, project, task) {
 			pids = append(pids, pid)
 		}
 	}
@@ -354,29 +359,4 @@ func processesWorkingIn(root string) []int {
 		}
 	}
 	return pids
-}
-
-// stopTaskHarnessDaemons stops a Codex app-server an earlier launch left in the
-// Task, so a relaunched Worker does not attach to it.
-func stopTaskHarnessDaemons(home string, project store.Project, task store.Task) error {
-	for _, pid := range taskProcessIDs(home, project.Name, task) {
-		commandLine, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
-		if err != nil {
-			continue
-		}
-		args := strings.Split(strings.TrimRight(string(commandLine), "\x00"), "\x00")
-		daemon := false
-		for index, arg := range args {
-			daemon = daemon || filepath.Base(arg) == "codex" && slices.Contains(args[index+1:min(index+3, len(args))], "app-server")
-		}
-		if !daemon || !signalTaskProcess(pid, home, project.Name, task, syscall.SIGTERM) {
-			continue
-		}
-		for deadline := time.Now().Add(5 * time.Second); store.ProcessAlive(pid); time.Sleep(50 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				return fmt.Errorf("task harness daemon %d did not stop", pid)
-			}
-		}
-	}
-	return nil
 }

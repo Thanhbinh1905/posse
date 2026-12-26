@@ -2081,6 +2081,15 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	if err != nil {
 		return failure(err)
 	}
+	if found {
+		info, err := s.sandboxPaneProcessInfo(ctx, pane.PaneID)
+		if missingPaneError(err) || err == nil && !store.ProcessAlive(info.ShellPID) {
+			if _, err := s.waitTaskPanesGone(ctx, project, task); err != nil {
+				return failure(err)
+			}
+			found = false
+		}
+	}
 	if found && neverStarted && pane.Agent == "" && !s.paneRefusesAgentStart(ctx, pane.PaneID) {
 		if err := s.stopLaunchShell(ctx, task); err != nil {
 			return failure(err)
@@ -2155,7 +2164,14 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 			}
 		}
 	}
-	if err := stopTaskHarnessDaemons(home, project, task); err != nil {
+	// Stopping the entire scope would also close the shell that keeps the Worker workspace open.
+	if err := track("processes.stop", func() error {
+		info, err := s.sandboxPaneProcessInfo(ctx, pane.PaneID)
+		if err != nil {
+			return err
+		}
+		return stopMarkedTaskProcesses(home, project.Name, task, info.ShellPID)
+	}); err != nil {
 		return failure(err)
 	}
 	if prepareChanged || kindConfig.Prepare != "" {
