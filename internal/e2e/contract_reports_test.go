@@ -204,7 +204,8 @@ func TestContractReviewVerdictBlocksMerge(t *testing.T) {
 	review := f.start(t, "t2", "review", "review_of: t1\n")
 	report := filepath.Join(review.Worktree, "review.md")
 	contractWrite(t, report, "Changes requested: validate the operation.\n", 0600)
-	f.done(t, review, "--report", report, "--verdict", "changes_requested")
+	f.refused(t, review.Worktree, f.workerEnv(t, review), "signal", "done", "Contract result", "--report", report, "--file", report)
+	f.done(t, review, "--report", report, "--file", report, "--verdict", "changes_requested")
 	f.state(t, "t2", "done")
 	var view struct {
 		Verdict struct {

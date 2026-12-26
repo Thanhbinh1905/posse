@@ -133,8 +133,7 @@ func TestReviewVerdictRefusedForMalformedSignals(t *testing.T) {
 			t.Fatalf("malformed %v accepted: %s", args, out)
 		}
 	}
-	// A Review Worker that omits the verdict records the Report but never qualifies.
-	if code, out := f.signal(t, f.review.PaneID, "done", "x", "--report", "report.md"); code != 0 {
+	if code, out := f.signal(t, f.review.PaneID, "done", "x", "--report", "report.md"); code == 0 || !strings.Contains(out, "--verdict") {
 		t.Fatalf("done without verdict: %d %s", code, out)
 	}
 	if _, ok := f.pass(t); ok {
