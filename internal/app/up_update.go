@@ -38,15 +38,17 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 		fmt.Fprintln(ctx.ErrOut, "Could not check for a Posse update:", err)
 	}
 	known, updateErr := s.offerUpUpdate(ctx, args)
+	if updateErr != nil && !known {
+		return updateErr
+	}
 	if updateErr != nil {
+		fmt.Fprintln(ctx.ErrOut, updateErr)
 		if failure, ok := errors.AsType[*axi.Error](updateErr); ok {
-			fmt.Fprintf(ctx.ErrOut, "%s: %s\n%s\n", failure.Code, failure.Message, strings.Join(failure.Help, "\n"))
-		} else {
-			fmt.Fprintln(ctx.ErrOut, updateErr)
+			fmt.Fprintln(ctx.ErrOut, failure.Code+":", strings.Join(failure.Help, "\n"))
 		}
 	}
 	err = s.upCore(ctx, parsed)
-	if !known {
+	if !known || updateErr != nil {
 		return err
 	}
 	if err == nil {
@@ -73,10 +75,7 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 		return true, err
 	}
 	if err := s.requireUserUpdateCaller(ctx.Context, home); ctx.JSON || err != nil {
-		if devBuild {
-			return false, nil
-		}
-		return !cli.Is(err, "migration_failed"), nil
+		return !cli.Is(err, "migration_failed") && !devBuild, nil
 	}
 	if devBuild {
 		if s.updateConfirm == nil && (!isatty.IsTerminal(os.Stdin.Fd()) || !isatty.IsTerminal(os.Stdout.Fd())) {
@@ -109,7 +108,7 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 	}
 	var installed updateInstallResult
 	if err := s.installRelease(ctx.Context, release, &installed); err != nil {
-		return true, err
+		return installed.binary == "", err
 	}
 	reexec := s.reexecUpdate
 	if reexec == nil {
@@ -119,9 +118,9 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 	// arguments verbatim, including --yes (which never consented to this update).
 	argv := append([]string{installed.binary, "up"}, args...)
 	if err := reexec(installed.binary, argv, os.Environ()); err != nil {
-		return true, fmt.Errorf("re-exec updated posse: %w", err)
+		return false, fmt.Errorf("re-exec updated posse: %w", err)
 	}
-	return true, cli.Fail("update_failed", "updated posse unexpectedly returned without starting up")
+	return false, cli.Fail("update_failed", "updated posse unexpectedly returned without starting up")
 }
 
 func terminalUpdateConfirm(out io.Writer, question string) (bool, bool, error) {

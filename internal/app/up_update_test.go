@@ -225,7 +225,7 @@ func TestUpFailedUpdateRestoresBinaryAndSchedulesLead(t *testing.T) {
 	t.Chdir(repo)
 	installTestHarness(t, home, "claude")
 	service.updateConfirm = func(io.Writer, string) (bool, bool, error) { return true, true, nil }
-	if code, output := runCLI(t, service, "up", "--yes", "--claude"); code != 0 || !strings.Contains(output, "migrations require no live Tasks") || !strings.Contains(output, "lead: starting") || service.pendingLead == nil {
+	if code, output := runCLI(t, service, "up", "--yes", "--claude"); code != 0 || !strings.Contains(output, "migrations require no live Tasks") || !strings.Contains(output, "setup_failed:") || !strings.Contains(output, "Resolve the setup failure") || !strings.Contains(output, "lead: starting") || strings.Contains(output, "A newer posse release is available") || service.pendingLead == nil {
 		t.Fatalf("up did not report the failed update and schedule the Lead: %d %s", code, output)
 	}
 	if data, err := os.ReadFile(binary); err != nil || string(data) != "old executable" {

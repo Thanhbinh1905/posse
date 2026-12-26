@@ -459,8 +459,8 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, ins
 		}
 		return fmt.Errorf("install binary: %w", err)
 	}
+	installed.binary, installed.backup = destination, backup
 	if preflightResult.ConfigRepair != nil {
-		installed.binary, installed.backup = destination, backup
 		repair := preflightResult.ConfigRepair
 		return cli.Fail("config_invalid", fmt.Sprintf("installed %s; setup was skipped until configuration is repaired: %s", release.Tag, repair.Message), repair.Help...)
 	}
@@ -491,12 +491,12 @@ func (s *Service) installRelease(ctx context.Context, release githubRelease, ins
 		if rollbackErr := os.Rename(binaryBackup, destination); rollbackErr != nil {
 			return cli.Fail("setup_failed", fmt.Sprintf("setup failed and the previous binary could not be restored: %s", strings.TrimSpace(string(output))), "Restore the previous binary from "+binaryBackup, rollbackErr.Error())
 		}
+		installed.binary, installed.backup = "", ""
 		return cli.Fail("setup_failed", fmt.Sprintf("setup failed before any database migrations were written; the previous binary was restored: %s", strings.TrimSpace(string(output))), "Resolve the setup failure and retry `posse update`")
 	}
 	if err := os.Remove(binaryBackup); err != nil && !errors.Is(err, os.ErrNotExist) {
 		installed.backupWarning = "could not remove previous binary backup " + binaryBackup + ": " + err.Error()
 	}
-	installed.binary, installed.backup = destination, backup
 	return nil
 }
 func decodeCLIOutputInto(output []byte, target any) error {
