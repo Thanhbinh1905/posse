@@ -178,7 +178,7 @@ func TestUpdateCheckReadsReleaseWithoutInstalling(t *testing.T) {
 	}
 }
 
-func TestUpdateNeverInstallsInsideLeadTurn(t *testing.T) {
+func TestUpdateFromFormerLeadPaneReachesReleaseVerification(t *testing.T) {
 	server, url := fakeRelease(t, strings.Repeat("0", 64))
 	defer server.Close()
 	home := t.TempDir()
@@ -198,7 +198,7 @@ func TestUpdateNeverInstallsInsideLeadTurn(t *testing.T) {
 	service.Version = "0.1.0"
 	service.updateURL = url
 	code, output := runCLI(t, service, "update")
-	requireFailureCode(t, code == 1, output, "update_failed")
+	requireFailureCode(t, code == 1 && strings.Contains(output, "SHA-256"), output, "update_failed")
 }
 
 func TestUpdateFromUserShellPaneReachesReleaseVerification(t *testing.T) {
