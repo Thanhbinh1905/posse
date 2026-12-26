@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,9 +14,11 @@ import (
 
 const gitFetchAttempts = 4
 
-// A fetch holding the lock can legitimately run for several seconds, and
-// concurrent Worker publishes routinely queue behind each other.
-var fetchLockWaitBudget = 20 * time.Second
+const gitFetchTimeoutAttempts = 3
+
+// A fetch holding the lock can legitimately run for several seconds and retry
+// after a timeout, and concurrent Worker publishes routinely queue behind each other.
+var fetchLockWaitBudget = gitFetchTimeoutAttempts * externalCommandTimeout
 
 const fetchLockBusyReason = "another origin fetch is in progress; retry, or find a stopped one with `fuser` on the lock"
 
@@ -28,9 +31,15 @@ func gitFetch(ctx context.Context, root string, args ...string) (string, error) 
 	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
 
 	commandArgs := append([]string{"fetch", "--no-tags", "--no-write-fetch-head"}, args...)
-	for attempt := 0; ; attempt++ {
+	for attempt, timeouts := 0, 0; ; attempt++ {
 		output, err := gitOutput(ctx, root, commandArgs...)
-		if err == nil || attempt+1 == gitFetchAttempts || !isTransientGitFetchLock(err) {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			if timeouts++; timeouts < gitFetchTimeoutAttempts {
+				continue
+			}
+			return output, fmt.Errorf("fetch timed out on all %d attempts: %w", timeouts, err)
+		}
+		if err == nil || attempt+1 >= gitFetchAttempts || !isTransientGitFetchLock(err) {
 			return output, err
 		}
 		delay := 25 * time.Millisecond * time.Duration(1<<attempt)
