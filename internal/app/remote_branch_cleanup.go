@@ -14,14 +14,14 @@ import (
 // branch of its merged PR, which differs under Greenhouse delivery. Each delete
 // is leased to a tip that is the merged head or part of it. kept says why each
 // branch stays or why cleanup did not finish.
-func deleteMergedRemoteBranch(ctx context.Context, project store.Project, task store.Task, cfg config.Config, headSHA string) (removed bool, kept []string) {
+func deleteMergedRemoteBranch(ctx context.Context, project store.Project, task store.Task, repo string, cfg config.Config, headSHA string) (removed bool, kept []string) {
 	if task.Branch == "" || task.PRURL == "" || headSHA == "" {
 		return false, nil
 	}
 	fail := func(err error) (bool, []string) {
 		return false, []string{"cleanup of the branches of " + task.PRURL + " did not finish: " + err.Error()}
 	}
-	forge, err := forgeForRepository(ctx, project.Root, cfg, "")
+	forge, err := forgeForRepository(ctx, project.Root, cfg, repo)
 	if err != nil {
 		return fail(fmt.Errorf("resolve forge: %w", err))
 	}
@@ -79,7 +79,7 @@ func cleanUpMergedRemoteBranch(ctx context.Context, project store.Project, task 
 	if !cfg.MemberDeleteBranchOnMerge(repo) {
 		return false, nil
 	}
-	return deleteMergedRemoteBranch(ctx, project, task, cfg, headSHA)
+	return deleteMergedRemoteBranch(ctx, project, task, repo, cfg, headSHA)
 }
 
 func readRemotePRHead(ctx context.Context, forge repositoryForge, prURL string) (state, head, branch string, err error) {
