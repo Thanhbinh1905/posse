@@ -127,20 +127,16 @@ import sys
 import termios
 import time
 import tty
-
 pane = os.environ["HERDR_PANE_ID"]
 root = os.environ["POSSE_TEST_ROOT"]
 input_log = os.path.join(root, "fake-agent-input.log")
 key_log = os.path.join(root, "fake-agent-keys.log")
 fd = sys.stdin.fileno()
-
 def report(state):
     subprocess.run(["herdr", "pane", "report-agent", pane, "--source", "posse.fake", "--agent", "pi", "--state", state], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-
 def append(path, value):
     with open(path, "a", encoding="utf-8") as output:
         output.write(value + "\n")
-
 report("idle")
 with open(os.path.join(root, "env-" + pane), "wb") as output:
     output.write(subprocess.check_output(["env"]))
@@ -192,20 +188,28 @@ finally:
 		t.Fatal("Worker did not become busy after its launch prompt")
 	}
 	worker := f.workerEnv(t, task)
+	report := func(state string) {
+		t.Helper()
+		if _, err := client.Run(context.Background(), "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "pi", "--state", state); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f.ok(t, task.Worktree, worker, "signal", "ask", "Apply the Decision answer")
+	report("blocked")
 	f.ok(t, f.repo, f.leadEnv, "decide", "1", "Use the new answer")
 	status := f.ok(t, task.Worktree, worker, "status", "t1")
 	returned, err := f.command(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer")
-	if !strings.Contains(status, "Use the new answer") || err == nil || !strings.Contains(returned, "Use the new answer") {
+	for attempt := 0; err != nil && strings.Contains(returned, "intent_active") && attempt < 10; attempt++ {
+		time.Sleep(50 * time.Millisecond)
+		returned, err = f.command(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer")
+	}
+	if !strings.Contains(status, "Use the new answer") || err == nil || strings.Count(returned, "Use the new answer") != 1 {
 		t.Fatalf("status or done did not print the Decision answer: %v\nstatus: %s\ndone: %s", err, status, returned)
 	}
 	f.ok(t, task.Worktree, worker, "signal", "done", "Applied the Decision answer")
+	report("working")
 	f.ok(t, f.repo, f.leadEnv, "send", "t1", "Wait until the current turn ends", "--queue")
-	idle := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "pi", "--state", "idle")
-	idle.Env = f.env
-	if err := idle.Run(); err != nil {
-		t.Fatal(err)
-	}
+	report("idle")
 	event, err := json.Marshal(map[string]any{"event": "pane_agent_status_changed", "data": map[string]any{
 		"pane_id": task.Pane, "workspace_id": workspaceID, "agent_status": "idle", "agent": "pi",
 	}})
@@ -215,19 +219,15 @@ finally:
 	idleEnv := setEnv(f.leadEnv, "HERDR_PLUGIN_EVENT_JSON", string(event))
 	f.ok(t, f.repo, idleEnv, "status", "t1")
 	inputLog := filepath.Join(f.root, "fake-agent-input.log")
-	cmd := exec.Command("herdr", "pane", "report-agent", task.Pane, "--source", "posse.fake", "--agent", "pi", "--state", "working")
-	cmd.Env = f.env
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
-	}
+	report("working")
 	f.ok(t, f.repo, f.leadEnv, "send", "t1", "--interrupt", "Stop and redirect this turn")
 	contents, err := os.ReadFile(inputLog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, message := range []string{"Wait until the current turn ends", "Stop and redirect this turn"} {
-		if count := strings.Count(string(contents), message); count != 1 {
-			t.Errorf("Worker received %q %d times, want once: %s", message, count, contents)
+	for message, want := range map[string]int{"Use the new answer": 0, "Wait until the current turn ends": 1, "Stop and redirect this turn": 1} {
+		if count := strings.Count(string(contents), message); count != want {
+			t.Errorf("Worker pane received %q %d times, want %d: %s", message, count, want, contents)
 		}
 	}
 	if keys, err := os.ReadFile(filepath.Join(f.root, "fake-agent-keys.log")); err != nil || !strings.Contains(string(keys), "pi:escape") {
