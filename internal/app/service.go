@@ -44,6 +44,7 @@ type Service struct {
 	maintenance          map[string]bool
 	maintenanceCancels   map[string]context.CancelFunc
 	prPolledAt           map[string]time.Time
+	syncLockSkips        map[string]*syncLockSkip
 	maintenanceWG        sync.WaitGroup
 	teardownMu           sync.Mutex
 	teardowns            map[string]chan struct{}

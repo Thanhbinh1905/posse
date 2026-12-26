@@ -67,8 +67,114 @@ type repoSyncResult struct {
 	projectSyncResult
 }
 
+const (
+	syncLockNoticeAfter   = time.Minute
+	syncLockCheckInterval = time.Second
+)
+
+type syncLockSkip struct {
+	started time.Time
+	timer   *time.Timer
+	raised  bool
+}
+
 func repositorySyncKey(project store.Project, target repoTarget) string {
 	return fmt.Sprintf("sync:%d:%s", project.ID, target.Name)
+}
+
+func (s *Service) reportLongHeldSyncLock(ctx context.Context, db *store.DB, project store.Project, lockPath string, now time.Time) error {
+	s.maintenanceMu.Lock()
+	if s.syncLockSkips == nil {
+		s.syncLockSkips = make(map[string]*syncLockSkip)
+	}
+	skip, found := s.syncLockSkips[lockPath]
+	if !found {
+		skip = &syncLockSkip{started: now}
+		s.syncLockSkips[lockPath] = skip
+		skip.timer = time.AfterFunc(syncLockCheckInterval, func() {
+			s.checkLongHeldSyncLock(db, project, lockPath, skip)
+		})
+	}
+	raised := skip.raised
+	s.maintenanceMu.Unlock()
+	if raised || now.Sub(skip.started) < syncLockNoticeAfter {
+		return nil
+	}
+	return s.raiseLongHeldSyncLockNotice(ctx, db, project, lockPath, skip, now)
+}
+
+func (s *Service) checkLongHeldSyncLock(db *store.DB, project store.Project, lockPath string, skip *syncLockSkip) {
+	s.maintenanceMu.Lock()
+	current := s.syncLockSkips[lockPath]
+	raised := skip.raised
+	s.maintenanceMu.Unlock()
+	if current != skip {
+		return
+	}
+	lock, err := acquireFileLockWithin(context.Background(), lockPath, 0)
+	if err == nil {
+		s.clearSyncLockSkip(lockPath)
+		_ = unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+		_ = lock.Close()
+		return
+	}
+	if !store.IsBusy(err) {
+		s.clearSyncLockSkip(lockPath)
+		return
+	}
+	now := time.Now()
+	if !raised && now.Sub(skip.started) >= syncLockNoticeAfter {
+		_ = s.raiseLongHeldSyncLockNotice(context.Background(), db, project, lockPath, skip, now)
+	}
+	s.scheduleSyncLockCheck(db, project, lockPath, skip)
+}
+
+func (s *Service) scheduleSyncLockCheck(db *store.DB, project store.Project, lockPath string, skip *syncLockSkip) {
+	s.maintenanceMu.Lock()
+	if s.syncLockSkips[lockPath] == skip {
+		skip.timer = time.AfterFunc(syncLockCheckInterval, func() {
+			s.checkLongHeldSyncLock(db, project, lockPath, skip)
+		})
+	}
+	s.maintenanceMu.Unlock()
+}
+
+func (s *Service) raiseLongHeldSyncLockNotice(ctx context.Context, db *store.DB, project store.Project, lockPath string, skip *syncLockSkip, now time.Time) error {
+	duration := now.Sub(skip.started).Round(time.Second)
+	key := fmt.Sprintf("sync_lock:%s:%d", lockPath, skip.started.UnixMilli())
+	_, err := db.RaiseNotice(ctx, store.Notice{
+		ProjectID: project.ID, Kind: "sync_lock_held",
+		Summary:  fmt.Sprintf("Project sync has been skipped for %s because lock file %s is held", duration, lockPath),
+		DataJSON: `{}`, CreatedAt: now.UnixMilli(),
+	}, key)
+	if err == nil {
+		s.maintenanceMu.Lock()
+		if s.syncLockSkips[lockPath] == skip {
+			skip.raised = true
+		}
+		s.maintenanceMu.Unlock()
+	}
+	return err
+}
+
+func (s *Service) clearSyncLockSkip(lockPath string) {
+	s.maintenanceMu.Lock()
+	if skip := s.syncLockSkips[lockPath]; skip != nil && skip.timer != nil {
+		skip.timer.Stop()
+	}
+	delete(s.syncLockSkips, lockPath)
+	s.maintenanceMu.Unlock()
+}
+
+func (s *Service) clearSyncLockSkips() {
+	s.maintenanceMu.Lock()
+	for lockPath, skip := range s.syncLockSkips {
+		if skip.timer != nil {
+			skip.timer.Stop()
+		}
+		delete(s.syncLockSkips, lockPath)
+	}
+	s.maintenanceMu.Unlock()
 }
 
 // syncProjectRepos fast-forwards the default branch of every repository of the
@@ -163,13 +269,24 @@ func (s *Service) syncRepository(ctx context.Context, db *store.DB, project stor
 	if force {
 		lockBudget = fileLockWaitBudget
 	}
-	lock, err := repositorySyncLock(ctx, target.Root, lockBudget)
+	commonDir, err := repositoryCommonDir(ctx, target.Root)
+	if err != nil {
+		return result, err
+	}
+	lockPath := repositorySyncLockPath(commonDir)
+	lock, err := acquireFileLockWithin(ctx, lockPath, lockBudget)
 	if err != nil {
 		if store.IsBusy(err) {
+			if !force {
+				if noticeErr := s.reportLongHeldSyncLock(ctx, db, project, lockPath, now); noticeErr != nil {
+					return result, noticeErr
+				}
+			}
 			return projectSyncResult{Status: "skipped", Reason: "repository sync already running"}, nil
 		}
 		return result, err
 	}
+	s.clearSyncLockSkip(lockPath)
 	defer lock.Close()
 	defer func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN) }()
 	remoteRef := "refs/remotes/origin/" + target.DefaultBranch
