@@ -39,7 +39,11 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 	}
 	known, updateErr := s.offerUpUpdate(ctx, args)
 	if updateErr != nil {
-		fmt.Fprintln(ctx.ErrOut, updateErr)
+		if failure, ok := errors.AsType[*axi.Error](updateErr); ok {
+			fmt.Fprintf(ctx.ErrOut, "%s: %s\n%s\n", failure.Code, failure.Message, strings.Join(failure.Help, "\n"))
+		} else {
+			fmt.Fprintln(ctx.ErrOut, updateErr)
+		}
 	}
 	err = s.upCore(ctx, parsed)
 	if !known {
@@ -64,18 +68,26 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 	if !known || (!devBuild && !newerVersion(s.currentVersion(), release.Tag)) || cache.Declined == release.Tag {
 		return false, nil
 	}
-	if devBuild {
-		includes, err := s.releaseIncludesBuild(ctx.Context, release.Tag)
-		if err != nil || !includes {
-			return false, nil
-		}
-	}
 	home, err := s.homePath()
 	if err != nil {
 		return true, err
 	}
 	if err := s.requireUserUpdateCaller(ctx.Context, home); ctx.JSON || err != nil {
+		if devBuild {
+			return false, nil
+		}
 		return !cli.Is(err, "migration_failed"), nil
+	}
+	if devBuild {
+		if s.updateConfirm == nil && (!isatty.IsTerminal(os.Stdin.Fd()) || !isatty.IsTerminal(os.Stdout.Fd())) {
+			return false, nil
+		}
+		compareCtx, cancel := context.WithTimeout(ctx.Context, time.Second)
+		includes, err := s.releaseIncludesBuild(compareCtx, release.Tag)
+		cancel()
+		if err != nil || !includes {
+			return false, nil
+		}
 	}
 	confirm := s.updateConfirm
 	if confirm == nil {
@@ -89,10 +101,6 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 	if !interactive || !yes {
 		if interactive {
 			cache.Declined = release.Tag
-			home, err := s.homePath()
-			if err != nil {
-				return true, err
-			}
 			if err := writeUpdateCache(home, cache); err != nil {
 				return true, err
 			}
