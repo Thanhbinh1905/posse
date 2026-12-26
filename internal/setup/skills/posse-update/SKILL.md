@@ -6,26 +6,10 @@ disable-model-invocation: true
 
 # posse update
 
-The CLI is the source of truth. Check `posse --help` and follow actual command output rather than relying on remembered behavior.
+`posse up` offers a newer release with `[Y/n]`; Enter updates before opening the Lead. Declining opens the Lead and suppresses that release's prompt; a later release prompts again. A dev build gets the offer only when the release includes its commit.
 
-Installation is refused from a Lead or Worker pane. `posse update --check` may be run from a Lead, but do not install an update from an agent pane. Run `posse update --check` and report `current`, `latest` and the changelog summary. If versions match, stop and say no restart is needed.
+After an update, a running Lead keeps its old instructions until restarted. Run `posse up --replace` from a User shell in each Project with a running Lead. If you exit the Lead first, run `posse up` in that pane.
 
-Then run `posse --full` and `posse update --integrations --check`. Report live Tasks, failed or lost Tasks, pending Decisions, undelivered Notices, and setup, skill or Watch warnings that will survive an update. An update can refuse with `migration_refused` if the release requires idle Tasks and one is live. Never suggest `--force` unless the User explicitly accepts that risk.
+You may run `posse update --check` and `posse update --integrations --check` to report available releases and integration changes. The User runs `posse update` to install the latest release, or uses `--version vX.Y.Z` to select one. If the integration check lists Posse-owned global skills, the User runs `posse update --integrations --global-skills` from a User shell to refresh them.
 
-Explain that the update restarts the Posse daemon on the new binary. A running Lead retains its old adapter and instructions in memory until restart, so restart it for the new binary's behavior.
-
-Give the User these exact commands, to run from a User shell, never run them yourself:
-
-1. In the Project folder: `posse update`
-2. If `posse update --integrations --check` reports Posse-owned global skills, also run `posse update --integrations --global-skills`; the updater does not refresh optional global copies.
-3. In each Project folder with a running Lead: `posse up --replace`. If the User exits the Lead agent first, `posse up` in that same pane is enough.
-4. Verify with `posse update --integrations --check` and `posse`.
-
-For errors, report the code and follow its recovery:
-
-- `config_repair_required`: the new binary is installed. Repair the named config key, then run `posse update --integrations`.
-- `setup_failed`: report whether the previous binary was restored. Do not retry blindly.
-- `migration_refused`: report the Task. Do not use `--force` without explicit User approval.
-- `release_unavailable`: GitHub is unreachable; retry later.
-
-Do not use `--version` unless the User requests a specific release. Hand off the commands and wait for the User to run them.
+Follow the CLI's current error output for recovery. Never run the command yourself when it installs a release or refreshes global skills.

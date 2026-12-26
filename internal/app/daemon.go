@@ -92,6 +92,22 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 			}
 		}()
 	}
+	updateRefreshDone := make(chan struct{})
+	go func() {
+		defer close(updateRefreshDone)
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			if err := s.refreshUpdateCache(runCtx); err != nil {
+				logf("check for Posse update: %v", err)
+			}
+			select {
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	states := map[int64]*watchPassState{}
 	var passes sync.WaitGroup
 	databaseChanged := watchFile(db.Path)
@@ -175,6 +191,7 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	}, logf)
 	passes.Wait()
 	stop()
+	<-updateRefreshDone
 	if !s.stopWatchMaintenance(4 * time.Second) {
 		logf("Watch maintenance shutdown timed out")
 	}

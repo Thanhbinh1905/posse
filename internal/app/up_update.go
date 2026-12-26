@@ -2,12 +2,14 @@ package app
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mattn/go-isatty"
 	"github.com/thanhbinh1905/posse/internal/axi"
@@ -30,12 +32,23 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 	if s.herdrContext == nil || !s.herdrContext() {
 		return s.upCore(ctx, parsed)
 	}
-	known, err := s.offerUpUpdate(ctx, args)
-	if err != nil {
-		return err
+	checkCtx, cancel := context.WithTimeout(ctx.Context, time.Second)
+	defer cancel()
+	if err := s.refreshUpdateCache(checkCtx); err != nil {
+		fmt.Fprintln(ctx.ErrOut, "Could not check for a Posse update:", err)
+	}
+	known, updateErr := s.offerUpUpdate(ctx, args)
+	if updateErr != nil && !known {
+		return updateErr
+	}
+	if updateErr != nil {
+		fmt.Fprintln(ctx.ErrOut, updateErr)
+		if failure, ok := errors.AsType[*axi.Error](updateErr); ok {
+			fmt.Fprintln(ctx.ErrOut, failure.Code+":", strings.Join(failure.Help, "\n"))
+		}
 	}
 	err = s.upCore(ctx, parsed)
-	if !known {
+	if !known || updateErr != nil {
 		return err
 	}
 	if err == nil {
@@ -51,11 +64,10 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 }
 
 func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
-	if s.currentVersion() == "dev" {
-		return false, nil
-	}
-	release, known := s.readCachedRelease()
-	if !known || !newerVersion(s.currentVersion(), release.Tag) {
+	cache, known := s.readUpdateCache()
+	release := cache.Release
+	devBuild := s.currentVersion() == "dev"
+	if !known || (!devBuild && !newerVersion(s.currentVersion(), release.Tag)) || cache.Declined == release.Tag {
 		return false, nil
 	}
 	home, err := s.homePath()
@@ -63,24 +75,40 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 		return true, err
 	}
 	if err := s.requireUserUpdateCaller(ctx.Context, home); ctx.JSON || err != nil {
-		return !cli.Is(err, "migration_failed"), nil
+		return !cli.Is(err, "migration_failed") && !devBuild, nil
+	}
+	if devBuild {
+		if s.updateConfirm == nil && (!isatty.IsTerminal(os.Stdin.Fd()) || !isatty.IsTerminal(os.Stdout.Fd())) {
+			return false, nil
+		}
+		compareCtx, cancel := context.WithTimeout(ctx.Context, time.Second)
+		includes, err := s.releaseIncludesBuild(compareCtx, release.Tag)
+		cancel()
+		if err != nil || !includes {
+			return false, nil
+		}
 	}
 	confirm := s.updateConfirm
 	if confirm == nil {
 		confirm = terminalUpdateConfirm
 	}
-	summary := clipRunes(strings.Join(strings.Fields(release.Body), " "), 240)
-	question := fmt.Sprintf("Posse %s is available (current %s). %s\nUpdate before starting the Lead?", release.Tag, s.currentVersion(), summary)
+	question := fmt.Sprintf("Posse %s is available (you have %s).\n  https://github.com/Thanhbinh1905/posse/releases/tag/%s\nUpdate now, then open the Lead?", release.Tag, s.currentVersion(), release.Tag)
 	yes, interactive, err := confirm(ctx.ErrOut, question)
 	if err != nil {
 		return true, err
 	}
 	if !interactive || !yes {
+		if interactive {
+			cache.Declined = release.Tag
+			if err := writeUpdateCache(home, cache); err != nil {
+				return true, err
+			}
+		}
 		return true, nil
 	}
 	var installed updateInstallResult
 	if err := s.installRelease(ctx.Context, release, &installed); err != nil {
-		return true, err
+		return installed.binary == "", err
 	}
 	reexec := s.reexecUpdate
 	if reexec == nil {
@@ -90,22 +118,25 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 	// arguments verbatim, including --yes (which never consented to this update).
 	argv := append([]string{installed.binary, "up"}, args...)
 	if err := reexec(installed.binary, argv, os.Environ()); err != nil {
-		return true, fmt.Errorf("re-exec updated posse: %w", err)
+		return false, fmt.Errorf("re-exec updated posse: %w", err)
 	}
-	return true, cli.Fail("update_failed", "updated posse unexpectedly returned without starting up")
+	return false, cli.Fail("update_failed", "updated posse unexpectedly returned without starting up")
 }
 
 func terminalUpdateConfirm(out io.Writer, question string) (bool, bool, error) {
 	if !isatty.IsTerminal(os.Stdin.Fd()) || !isatty.IsTerminal(os.Stdout.Fd()) {
 		return false, false, nil
 	}
-	if _, err := fmt.Fprint(out, question+" [y/N] "); err != nil {
+	if _, err := fmt.Fprint(out, question+" [Y/n] "); err != nil {
 		return false, true, err
 	}
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && err != io.EOF {
+	if err == io.EOF {
+		return false, false, nil
+	}
+	if err != nil {
 		return false, true, err
 	}
 	answer := strings.ToLower(strings.TrimSpace(line))
-	return answer == "y" || answer == "yes", true, nil
+	return answer == "" || answer == "y" || answer == "yes", true, nil
 }
