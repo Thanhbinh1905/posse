@@ -59,19 +59,9 @@ type Retention struct {
 	TaskArtifacts string `toml:"task_artifacts" json:"task_artifacts"`
 }
 
-// WorkerGoCache bounds the Posse-owned Go build cache shared by every Worker.
-// It is valid only in the User config because the cache spans Projects.
-type WorkerGoCache struct {
-	MaxSize  string `toml:"max_size" json:"max_size"`
-	MinAge   string `toml:"min_age" json:"min_age"`
-	Interval string `toml:"interval" json:"interval"`
-}
-
 type Sandbox struct {
 	Confine string `toml:"confine" json:"confine"`
 }
-
-var DefaultWorkerGoCache = WorkerGoCache{MaxSize: "8GiB", MinAge: "6h", Interval: "1h"}
 
 type Kind struct {
 	Disabled           bool     `toml:"disabled" json:"disabled"`
@@ -169,7 +159,6 @@ type Config struct {
 	CILoop              CILoop                `toml:"ci_loop" json:"ci_loop"`
 	Pool                Pool                  `toml:"pool" json:"pool"`
 	Retention           Retention             `toml:"retention" json:"retention"`
-	WorkerGoCache       WorkerGoCache         `toml:"worker_go_cache" json:"worker_go_cache"`
 	Sandbox             Sandbox               `toml:"sandbox" json:"sandbox"`
 	Kinds               map[string]Kind       `toml:"kinds" json:"kinds"`
 	Profiles            map[string]Profile    `toml:"profiles" json:"profiles"`
@@ -429,13 +418,12 @@ func defaultMap() map[string]any {
 		"identity": map[string]any{
 			"lead": map[string]any{"name": "Lead", "language": "en"},
 		},
-		"pool":            map[string]any{"clean": "warm", "setup": []string{}, "keep_idle": 4},
-		"retention":       map[string]any{"task_artifacts": "2160h"},
-		"worker_go_cache": map[string]any{"max_size": DefaultWorkerGoCache.MaxSize, "min_age": DefaultWorkerGoCache.MinAge, "interval": DefaultWorkerGoCache.Interval},
-		"sandbox":         map[string]any{"confine": "auto"},
-		"ci_loop":         map[string]any{"max_fix_rounds": 3, "rerun_cancelled": 1, "flake_window": "168h"},
-		"lead":            map[string]any{"kind": "", "profiles": map[string]any{}},
-		"knowledge":       map[string]any{"enabled": true},
+		"pool":      map[string]any{"clean": "warm", "setup": []string{}, "keep_idle": 4},
+		"retention": map[string]any{"task_artifacts": "2160h"},
+		"sandbox":   map[string]any{"confine": "auto"},
+		"ci_loop":   map[string]any{"max_fix_rounds": 3, "rerun_cancelled": 1, "flake_window": "168h"},
+		"lead":      map[string]any{"kind": "", "profiles": map[string]any{}},
+		"knowledge": map[string]any{"enabled": true},
 		"defaults": map[string]any{
 			"max_workers": 4, "dispatch_inheritance": "kind", "stall_after": "20m", "idle_after": "3m", "recovery_attempts": 3, "recovery_backoff": "5s", "delivery": "greenhouse",
 			"merge_method": "squash", "pr_poll": defaultPRPoll,
@@ -473,15 +461,6 @@ func (c *Config) normalizeBuiltins() {
 	}
 	if c.Retention.TaskArtifacts == "" {
 		c.Retention.TaskArtifacts = "2160h"
-	}
-	if c.WorkerGoCache.MaxSize == "" {
-		c.WorkerGoCache.MaxSize = DefaultWorkerGoCache.MaxSize
-	}
-	if c.WorkerGoCache.MinAge == "" {
-		c.WorkerGoCache.MinAge = DefaultWorkerGoCache.MinAge
-	}
-	if c.WorkerGoCache.Interval == "" {
-		c.WorkerGoCache.Interval = DefaultWorkerGoCache.Interval
 	}
 	if c.Profiles == nil {
 		c.Profiles = map[string]Profile{}
