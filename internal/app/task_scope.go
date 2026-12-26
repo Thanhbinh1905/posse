@@ -114,6 +114,8 @@ func processInTask(pid int, home, project string, task store.Task) bool {
 	return err == nil && slices.Contains(strings.Split(string(environ), "\x00"), "POSSE_TASK_ID="+task.ContainmentMarker)
 }
 
+// The pane process groups and the Task marker are the only stops without a
+// user manager. Groups also stop pre-scope Tasks and panes Herdr restored.
 func (s *Service) stopTaskProcesses(ctx context.Context, home string, project store.Project, task store.Task) error {
 	scoped := systemdUserManagerReachable(ctx)
 	if scoped {
