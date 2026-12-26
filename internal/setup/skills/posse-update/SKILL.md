@@ -10,6 +10,6 @@ disable-model-invocation: true
 
 After an update, a running Lead keeps its old instructions until restarted. Run `posse up --replace` from a User shell in each Project with a running Lead. If you exit the Lead first, run `posse up` in that pane.
 
-`posse update` installs the latest release. Use `--check` to check and cache it, or `--version vX.Y.Z` to select a release. `posse update --integrations` refreshes integrations; use `--check` to inspect changes without applying them.
+You may run `posse update --check` and `posse update --integrations --check` to report available releases and integration changes. The User runs `posse update` to install the latest release, or uses `--version vX.Y.Z` to select one. If the integration check lists Posse-owned global skills, the User runs `posse update --integrations --global-skills` from a User shell to refresh them.
 
-Follow the CLI's current error output for recovery. Never run the command yourself.
+Follow the CLI's current error output for recovery. Never run the command yourself when it installs a release or refreshes global skills.

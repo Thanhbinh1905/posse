@@ -2,12 +2,14 @@ package app
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mattn/go-isatty"
 	"github.com/thanhbinh1905/posse/internal/axi"
@@ -30,7 +32,9 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 	if s.herdrContext == nil || !s.herdrContext() {
 		return s.upCore(ctx, parsed)
 	}
-	if err := s.refreshUpdateCache(ctx.Context); err != nil {
+	checkCtx, cancel := context.WithTimeout(ctx.Context, time.Second)
+	defer cancel()
+	if err := s.refreshUpdateCache(checkCtx); err != nil {
 		fmt.Fprintln(ctx.ErrOut, "Could not check for a Posse update:", err)
 	}
 	known, updateErr := s.offerUpUpdate(ctx, args)
