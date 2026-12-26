@@ -17,9 +17,9 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
-// signal is `posse signal done|ask|fail`. An unused configured skill (I4) and
-// a Greenhouse run the Worker can still make ready refuse a done; everything
-// else is recorded as a fact for the Lead.
+// signal is `posse signal done|ask|fail`. A Review done without a verdict, an
+// unused configured skill (I4) and a Greenhouse run the Worker can still make
+// ready refuse a done; missing work is recorded as a fact for the Lead.
 func (s *Service) signal(ctx *axi.Context, args []string) error {
 	var files []string
 	filtered := make([]string, 0, len(args))
@@ -99,6 +99,10 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			return err
 		}
 	}
+	// Refused before any file is saved, so the repeat can supply the same files.
+	if verb == "done" && task.Type == "review" && !verdictGiven {
+		return cli.Fail("usage", "a Review Task's done requires --verdict; nothing was recorded", "Repeat `posse signal done` with `--verdict pass|changes_requested|inconclusive`")
+	}
 	data := map[string]any{}
 	declaration := store.Declaration{Verb: verb, Note: note, Data: data}
 	taskDir := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
@@ -174,9 +178,6 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 			} else if err := refuseAgentAttribution(ctx.Context, task.WorktreePath, heads[""], task); err != nil {
 				return err
 			}
-		}
-		if task.Type == "review" && !verdictGiven {
-			facts = append(facts, "no_verdict")
 		}
 		if unused, err := unusedRoleSkills(ctx.Context, db, home, project, task); err != nil {
 			return err
