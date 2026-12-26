@@ -223,6 +223,7 @@ func TestUpFailedUpdateRestoresBinaryAndSchedulesLead(t *testing.T) {
 	t.Setenv("HERDR_WORKSPACE_ID", "w1")
 	repo, _ := newTestRepo(t)
 	t.Chdir(repo)
+	installTestHarness(t, home, "claude")
 	service.updateConfirm = func(io.Writer, string) (bool, bool, error) { return true, true, nil }
 	if code, output := runCLI(t, service, "up", "--yes", "--claude"); code != 0 || !strings.Contains(output, "migrations require no live Tasks") || !strings.Contains(output, "lead: starting") || service.pendingLead == nil {
 		t.Fatalf("up did not report the failed update and schedule the Lead: %d %s", code, output)
