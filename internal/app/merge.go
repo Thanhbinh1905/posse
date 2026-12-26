@@ -924,7 +924,8 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		if err != nil {
 			return err
 		}
-		if err := removeTree(scratch); err != nil {
+		retained, err := s.removeTaskPath(ctx, db, project, task, scratch, false)
+		if err != nil || retained {
 			return err
 		}
 		return withSandboxStateLock(ctx, db, func() error {
@@ -948,6 +949,11 @@ func (s *Service) teardownTask(ctx context.Context, db *store.DB, project store.
 		return result, s.teardownIncomplete(ctx, db, project, task, "Sandbox release", err)
 	}
 	result.Panes = paneResult
+	retained, err := db.NoticeOnceExists(ctx, task.ID, "task_stuck", retainedCheckoutNotice)
+	if err != nil {
+		return result, s.teardownIncomplete(ctx, db, project, task, "Sandbox retention", err)
+	}
+	keepBranch = keepBranch || retained
 	if project.Kind == store.ProjectKindWorkspace {
 		err = s.runActionStep(ctx, db, intent, "branch.remove", func() error {
 			if keepBranch {

@@ -28,18 +28,21 @@ func (s *Service) releaseTaskSandbox(ctx context.Context, db *store.DB, project 
 			return err
 		}
 		for _, member := range members {
-			if err := removeTree(member.repo.WorktreePath); err != nil {
+			retained, err := s.removeTaskPath(ctx, db, project, task, member.repo.WorktreePath, true)
+			if err != nil || retained {
 				return err
 			}
 			if _, err := gitOutput(ctx, member.target.Root, "worktree", "prune"); err != nil {
 				return err
 			}
 		}
-		if err := removeTree(filepath.Dir(task.WorktreePath)); err != nil {
-			return err
-		}
+		_, err = s.removeTaskPath(ctx, db, project, task, filepath.Dir(task.WorktreePath), false)
+		return err
 	} else if project.HasMembers() {
 		if err := releaseWorkspaceSandbox(ctx, db, project, task, clean, s.removeSandbox); err != nil {
+			if permissionFailure(err) {
+				return retainCheckout(ctx, db, project, task, task.WorktreePath, err)
+			}
 			if breakErr := reportBrokenSandbox(ctx, db, project, task, err); breakErr != nil {
 				return errors.Join(err, breakErr)
 			}
@@ -48,13 +51,13 @@ func (s *Service) releaseTaskSandbox(ctx context.Context, db *store.DB, project 
 			}
 			return err
 		}
-	} else if err := removeTaskWorktree(ctx, project, task, task.WorktreePath); err != nil {
+	} else if err := s.removeTaskWorktree(ctx, db, project, task, task.WorktreePath); err != nil {
 		return err
 	}
 	return nil
 }
 
-func removeTaskWorktree(ctx context.Context, project store.Project, task store.Task, path string) error {
+func (s *Service) removeTaskWorktree(ctx context.Context, db *store.DB, project store.Project, task store.Task, path string) error {
 	if path == "" || samePath(path, project.Root) {
 		return nil
 	}
@@ -63,20 +66,87 @@ func removeTaskWorktree(ctx context.Context, project store.Project, task store.T
 	}
 	root := taskRepositoryRoot(project, task)
 	_, _ = gitOutput(ctx, root, "worktree", "unlock", path)
-	if err := removeTree(path); err != nil {
+	retained, err := s.removeTaskPath(ctx, db, project, task, path, true)
+	if err != nil || retained {
 		return err
 	}
 	if _, err := gitOutput(ctx, root, "worktree", "prune"); err != nil {
 		return err
 	}
 	if root != project.Root {
-		return removeTree(filepath.Dir(path))
+		_, err := s.removeTaskPath(ctx, db, project, task, filepath.Dir(path), false)
+		return err
 	}
 	return nil
 }
 
 func removeTaskHarnessState(home string, project store.Project, task store.Task) error {
 	return removeTree(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "harness-home"))
+}
+
+func permissionFailure(err error) bool {
+	message := strings.ToLower(fmt.Sprint(err))
+	return errors.Is(err, fs.ErrPermission) || strings.Contains(message, "permission denied") || strings.Contains(message, "operation not permitted")
+}
+
+const localDocker = "--host=unix:///var/run/docker.sock"
+
+func (s *Service) removeTaskPath(ctx context.Context, db *store.DB, project store.Project, task store.Task, path string, checkout bool) (bool, error) {
+	err := removeTree(path)
+	if !errors.Is(err, fs.ErrPermission) {
+		return false, err
+	}
+	mount := taskCleanupMount(path)
+	if mount == "" {
+		return true, retainTaskPath(ctx, db, project, task, path, err, "Docker cleanup refused this path. Inspect it before removing it manually.", checkout)
+	}
+	if checkout && !sandboxWorktreeClean(ctx, path) {
+		return true, retainCheckout(ctx, db, project, task, path, err)
+	}
+	args := []string{localDocker, "run", "--rm", "--network=none", "--mount", mount, "alpine:3.21", "find", "/task", "-mindepth", "1", "-delete"}
+	cleanupCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	output, dockerErr := commandOutputArgs(cleanupCtx, "", "docker", args...)
+	if dockerErr != nil {
+		err = fmt.Errorf("docker cleanup failed after %v: %w: %s", err, dockerErr, strings.TrimSpace(output))
+	} else if err = os.Remove(path); err == nil || errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return true, retainTaskPath(ctx, db, project, task, path, err, "Run `"+taskCleanupCommand(mount, path)+"`.", checkout)
+}
+
+func taskCleanupMount(path string) string {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved != path || !filepath.IsAbs(path) || path == "/" || strings.ContainsAny(path, ",\"\r\n") {
+		return ""
+	}
+	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+		return ""
+	}
+	return "type=bind,source=" + path + ",target=/task,bind-recursive=disabled"
+}
+
+func taskCleanupCommand(mount, path string) string {
+	return "docker " + localDocker + " run --rm --network=none --mount " + shellQuote(mount) + " alpine:3.21 find /task -mindepth 1 -delete && rmdir -- " + shellQuote(path)
+}
+
+func retainCheckout(ctx context.Context, db *store.DB, project store.Project, task store.Task, path string, cause error) error {
+	help := "Save any work you need before removing this Sandbox."
+	if mount := taskCleanupMount(path); mount != "" {
+		help += " Then run `" + taskCleanupCommand(mount, path) + "`."
+	}
+	return retainTaskPath(ctx, db, project, task, path, cause, help, true)
+}
+
+const retainedCheckoutNotice = "teardown_checkout_retained"
+
+func retainTaskPath(ctx context.Context, db *store.DB, project store.Project, task store.Task, path string, cause error, help string, checkout bool) error {
+	key := "teardown_path_retained:" + path
+	if checkout {
+		key = retainedCheckoutNotice
+	}
+	summary := fmt.Sprintf("%s retained files at %s: %v. %s", taskIDString(task.Seq), path, cause, help)
+	return db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_stuck", Summary: summary, DataJSON: `{"posture":"teardown_path_retained"}`, CreatedAt: currentTime()}, key)
 }
 
 // removeTree removes path even where a Worker left directories without write
@@ -174,14 +244,20 @@ func maintainTornDownTasks(ctx context.Context, db *store.DB, home string, proje
 	legacyPool := filepath.Join(home, "pool")
 	poolInUse := false
 	for _, task := range allTasks {
-		if task.State == store.StateClosed || task.WorktreePath == "" {
+		if task.WorktreePath == "" || !pathWithin(legacyPool, task.WorktreePath) {
 			continue
 		}
-		relative, err := filepath.Rel(legacyPool, task.WorktreePath)
-		if err == nil && relative != ".." && !filepath.IsAbs(relative) && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			poolInUse = true
-			break
+		if task.State == store.StateClosed {
+			retained, err := db.NoticeOnceExists(ctx, task.ID, "task_stuck", retainedCheckoutNotice)
+			if err != nil {
+				return err
+			}
+			if _, err := os.Lstat(task.WorktreePath); !retained || errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 		}
+		poolInUse = true
+		break
 	}
 	if !poolInUse {
 		maintenanceErr = errors.Join(maintenanceErr, removeTreesBestEffort([]string{legacyPool}))

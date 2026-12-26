@@ -56,6 +56,11 @@ func sandboxResetRef(ctx context.Context, target repoTarget, fetch bool) (string
 // and cleans it. Teardown and unrequested workspace Members use the last fetched
 // ref; acquisition fetches before new work starts.
 func resetWorktree(ctx context.Context, path string, target repoTarget, clean string, fetch bool) error {
+	if !fetch {
+		if err := makeSandboxUntrackedWritable(ctx, path, clean); err != nil {
+			return &sandboxResetError{step: "prepare untracked files", err: err}
+		}
+	}
 	if defaultBranchUnborn(ctx, target) {
 		if err := resetUnbornWorktree(ctx, path, unbornIdleBranch, clean); err != nil {
 			return &sandboxResetError{step: "reset unborn worktree", err: err}
@@ -232,7 +237,7 @@ func sandboxWorktreeClean(ctx context.Context, path string) bool {
 	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
 		return false
 	}
-	status, err := gitStatusOutput(ctx, path, "--porcelain", "--ignore-submodules=all")
+	status, err := commandOutputArgs(ctx, "", "git", "-C", path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=all")
 	if err != nil || status != "" {
 		return false
 	}
