@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -125,13 +126,16 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			if targets[target] {
 				return fmt.Errorf("attachment %q conflicts with another supplied attachment", name)
 			}
+			contents, err := os.ReadFile(resolvedSource)
+			if err != nil {
+				return err
+			}
+			if saved, err := os.ReadFile(target); err == nil && bytes.Equal(saved, contents) {
+				return nil
+			}
 			if _, err := os.Lstat(target); err == nil {
 				return fmt.Errorf("attachment %q conflicts with an existing saved file", name)
 			} else if !os.IsNotExist(err) {
-				return err
-			}
-			contents, err := os.ReadFile(resolvedSource)
-			if err != nil {
 				return err
 			}
 			copies = append(copies, attachmentCopy{target: target, contents: contents})

@@ -118,11 +118,6 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 				return cli.Fail("usage", err.Error())
 			}
 		}
-		if task.Type != "change" && len(files) > 0 {
-			if err := saveExplicitAttachments(task, home, project, files); err != nil {
-				return cli.Fail("usage", err.Error())
-			}
-		}
 		var memberPRs map[string]string
 		if project.Kind == store.ProjectKindWorkspace {
 			if memberPRs, err = s.declaredMemberPRs(ctx.Context, db, project, task, parsed.Repeated["pr"]); err != nil {
@@ -240,6 +235,12 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	if len(facts) > 0 {
 		data["facts"] = facts
 		declaration.Summary = note + " [" + strings.Join(facts, ", ") + "]"
+	}
+	// Saved after every done check, so a refused done can be repeated with edited files.
+	if verb == "done" && task.Type != "change" && len(files) > 0 {
+		if err := saveExplicitAttachments(task, home, project, files); err != nil {
+			return cli.Fail("usage", err.Error())
+		}
 	}
 	declaration.LeaseBefore = leaseBefore
 	if _, err := db.Declare(ctx.Context, task, declaration); err != nil {
