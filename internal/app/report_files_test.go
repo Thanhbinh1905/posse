@@ -13,7 +13,8 @@ import (
 )
 
 func saveExplicitAttachment(task store.Task, home string, project store.Project, supplied string) error {
-	return saveExplicitAttachments(task, home, project, []string{supplied})
+	_, err := saveExplicitAttachments(task, home, project, []string{supplied})
+	return err
 }
 
 func TestExplicitAttachmentRejectsNestedGitMetadata(t *testing.T) {
