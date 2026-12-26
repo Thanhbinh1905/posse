@@ -1109,6 +1109,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 		work += fmt.Sprintf("\n\nBranch plan: start from `%s`; PR/MR target `%s`.", task.BaseRef, taskTargetBranch(project, task))
 	}
 	if task.Type == "review" {
+		work += "\n\nReview findings: use P0 for a release-blocking defect, P1 for a high-impact defect, P2 for a standard defect, and P3 for a low-impact defect. Set `--verdict` to `pass` when no changes are needed, `changes_requested` when findings need changes, or `inconclusive` when the review cannot reach a verdict."
 		work += "\n\nUI review: when the reviewed Change alters what a screen shows or does, run it and the version before it, and judge from your own screenshots, not the Worker's. Report business correctness, visual quality, interaction, content realism and engineering separately; a pass in one does not cover another."
 	}
 	if task.Type == "change" && !project.IsDirectory() {

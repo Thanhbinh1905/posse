@@ -865,7 +865,7 @@ func TestDeleteMergedRemoteBranchRequiresCurrentMergedPRHead(t *testing.T) {
 				gitTest(t, fixture.worktree, "commit", "--allow-empty", "-m", "advance after merge")
 				gitTest(t, fixture.worktree, "push", "origin", "refs/heads/posse/t1:refs/heads/posse/t1")
 			}
-			removed, kept := deleteMergedRemoteBranch(context.Background(), fixture.project, fixture.task, config.Config{}, fixture.headSHA)
+			removed, kept := deleteMergedRemoteBranch(context.Background(), fixture.project, fixture.task, "", config.Config{}, fixture.headSHA)
 			wantRemoved := scenario == "merged" || scenario == "legacy-gh"
 			if wantRemoved != (len(kept) == 0) {
 				t.Fatalf("kept = %q", kept)
