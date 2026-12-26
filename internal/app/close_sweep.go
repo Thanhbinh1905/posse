@@ -102,6 +102,9 @@ func (s *Service) removeTaskPath(ctx context.Context, db *store.DB, project stor
 	if !errors.Is(err, fs.ErrPermission) {
 		return false, err
 	}
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok && pathErr.Op == "unlinkat" && pathErr.Path == path {
+		return false, err
+	}
 	mount := taskCleanupMount(path)
 	if mount == "" {
 		return true, retainTaskPath(ctx, db, project, task, path, err, "Docker cleanup refused this path. Inspect it before removing it manually.", checkout)
