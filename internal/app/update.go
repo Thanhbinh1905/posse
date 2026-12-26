@@ -152,6 +152,7 @@ func (s *Service) refreshUpdateCache(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	cache, _ = s.readUpdateCache()
 	cache.Checked, cache.Release = time.Now(), release
 	return writeUpdateCache(home, cache)
 }

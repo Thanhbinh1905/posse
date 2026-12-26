@@ -95,7 +95,7 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	updateRefreshDone := make(chan struct{})
 	go func() {
 		defer close(updateRefreshDone)
-		ticker := time.NewTicker(24 * time.Hour)
+		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for {
 			if err := s.refreshUpdateCache(runCtx); err != nil {
