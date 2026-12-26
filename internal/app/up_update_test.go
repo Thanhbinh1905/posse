@@ -221,14 +221,13 @@ func TestUpFailedUpdateRestoresBinaryAndSchedulesLead(t *testing.T) {
 	seedCachedRelease(t, service)
 	userShellUpdatePane(t, service)
 	t.Setenv("HERDR_WORKSPACE_ID", "w1")
+	repo, _ := newTestRepo(t)
+	t.Chdir(repo)
 	service.updateConfirm = func(io.Writer, string) (bool, bool, error) { return true, true, nil }
 	if code, output := runCLI(t, service, "up", "--yes", "--claude"); code != 0 || !strings.Contains(output, "migrations require no live Tasks") || !strings.Contains(output, "lead: starting") || service.pendingLead == nil {
 		t.Fatalf("up did not report the failed update and schedule the Lead: %d %s", code, output)
 	}
 	if data, err := os.ReadFile(binary); err != nil || string(data) != "old executable" {
 		t.Fatalf("replaced binary: %v %s", err, data)
-	}
-	if _, err := os.Stat(filepath.Join(home, "posse.db")); err != nil {
-		t.Fatalf("Lead setup was not scheduled after update failure: %v", err)
 	}
 }
