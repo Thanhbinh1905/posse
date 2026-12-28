@@ -141,7 +141,7 @@ func markInboxSeen(ctx context.Context, db noticeExecer, projectID, eventID, at 
 func (db *DB) LeadIdle(ctx context.Context, projectID int64) (bool, error) {
 	var running bool
 	err := db.QueryRowContext(ctx, `SELECT kind IN `+turnRunningSQL+` FROM events WHERE project_id=? AND task_id IS NULL
-		AND (kind IN ('turn_end','session_start','exit','pane_exit') OR kind IN `+turnRunningSQL+`) ORDER BY id DESC LIMIT 1`, projectID).Scan(&running)
+		AND (kind IN ('turn_end','session_start','exit','pane_exit') OR kind='provider_error' AND source='claude' OR kind IN `+turnRunningSQL+`) ORDER BY id DESC LIMIT 1`, projectID).Scan(&running)
 	if IsNotFound(err) {
 		return true, nil
 	}

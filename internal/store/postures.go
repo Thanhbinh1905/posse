@@ -45,7 +45,7 @@ SELECT t.id, t.seq, t.title, t.pane_id, t.harness, t.state, t.launches, t.worktr
 FROM active t
 LEFT JOIN events b ON b.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND (e.kind='turn_end' OR e.kind IN `+turnRunningSQL+`) AND e.received_at>=t.launched_at ORDER BY e.id DESC LIMIT 1)
 LEFT JOIN events l ON l.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e.kind<>'provider_error' AND e.received_at>=t.launched_at ORDER BY e.id DESC LIMIT 1)
-LEFT JOIN events pe ON pe.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e.source='pi' AND e.kind='provider_error' AND e.received_at>=t.launched_at AND b.kind='turn_end' AND e.id<b.id AND e.id>COALESCE((SELECT MAX(s.id) FROM events s WHERE s.task_id=t.id AND s.id<b.id AND (s.kind='turn_end' OR s.kind IN `+turnRunningSQL+`)),0) ORDER BY e.id DESC LIMIT 1)
+LEFT JOIN events pe ON pe.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e.kind='provider_error' AND e.received_at>=t.launched_at AND (e.source='claude' AND e.id>b.id OR e.source='pi' AND b.kind='turn_end' AND e.id<b.id AND e.id>COALESCE((SELECT MAX(s.id) FROM events s WHERE s.task_id=t.id AND s.id<b.id AND (s.kind='turn_end' OR s.kind IN `+turnRunningSQL+`)),0)) ORDER BY e.id DESC LIMIT 1)
 LEFT JOIN events u ON u.id=(SELECT e.id FROM events e WHERE e.task_id=t.id AND e.kind='usage_limit' AND e.received_at>=t.launched_at
  AND e.id>(SELECT COALESCE(MAX(s.id),0) FROM events s WHERE s.task_id=t.id AND s.kind IN `+turnRunningSQL+`) ORDER BY e.id DESC LIMIT 1)`, projectID)
 	if err != nil {

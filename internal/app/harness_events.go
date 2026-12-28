@@ -64,8 +64,11 @@ func (s *Service) RunEvent(input io.Reader, args []string) int {
 	project, task := os.Getenv("POSSE_PROJECT"), os.Getenv("POSSE_TASK")
 	payload := string(raw)
 	if kind == "provider_error" {
-		data, _ := json.Marshal(map[string]string{"error": harness.ProviderError(raw)})
-		payload = string(data)
+		failure := map[string]string{"error": harness.ProviderError(raw)}
+		if url := os.Getenv("ANTHROPIC_BASE_URL"); source == "claude" && url != "" {
+			failure["url"] = url
+		}
+		payload = marshalJSON(failure)
 	}
 	if nudge := harness.Nudge(source, name, raw); kind == "turn_end" && task != "" && nudge != "" {
 		if claimed, _ := db.ClaimNudge(ctx, source, project, task, pane); claimed {
