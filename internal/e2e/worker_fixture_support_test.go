@@ -86,7 +86,7 @@ func newWorkerTabsFixtureWithOptions(t *testing.T, options workerTabsOptions) *w
 	}
 	for key, value := range map[string]string{
 		"POSSE_TEST_ROOT": root, "POSSE_E2E_WORKTREES": worktrees,
-		"POSSE_TEST_CONFINE": map[bool]string{true: "1"}[options.confine],
+		"POSSE_TEST_CONFINE": map[bool]string{true: "1", false: os.Getenv("POSSE_TEST_CONFINE")}[options.confine],
 		"PATH":               binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"GIT_AUTHOR_NAME":    "Posse E2E", "GIT_AUTHOR_EMAIL": "posse-e2e@example.test", "GIT_COMMITTER_NAME": "Posse E2E", "GIT_COMMITTER_EMAIL": "posse-e2e@example.test",
 	} {
