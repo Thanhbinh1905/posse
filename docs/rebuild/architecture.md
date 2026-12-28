@@ -413,7 +413,7 @@ Other cases go elsewhere:
   | same | new | any | Herdr restarted |
   | same | same | any | none: nothing is relaunched |
 
-  A failed relaunch is not retried. Without `/proc`, such as on macOS, Posse cannot tell Herdr servers apart and relaunches nothing. Relaunch keeps the reusable pane shell and stops old Worker processes in the Task scope or carrying the Task's unique `POSSE_TASK_ID` marker. Without a systemd user manager, detached processes that clear the marker may survive because Posse cannot identify them safely. Nothing asks.
+  A failed relaunch is not retried. `recovered.progress` keeps each result, so a daemon that stops during a restore continues it and still reports every Worker. Without `/proc`, such as on macOS, Posse cannot tell Herdr servers apart and relaunches nothing. Relaunch keeps the reusable pane shell and stops old Worker processes in the Task scope or carrying the Task's unique `POSSE_TASK_ID` marker. Without a systemd user manager, detached processes that clear the marker may survive because Posse cannot identify them safely. Nothing asks.
 - **Orphan.** When a merged Task has commits beyond the merged head or uncommitted changes, its close stops at step 1 and raises a `discard` Decision that lists them. The Lead starts a new Task from the branch, or the User approves the discard.
 - **Removed kinds.** `review_cap`, `review`, `review_dispute` and `greenhouse_coverage` go with W1. Dependency waits no longer need a Decision. `worker_exited` and `pr_closed` become Notices. `teardown_dependants` goes with dependency waits.
 

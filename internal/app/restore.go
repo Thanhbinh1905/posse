@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/sessionref"
@@ -108,7 +110,7 @@ func (s *Service) recoverWorkers(ctx context.Context, db *store.DB, home string,
 		return nil
 	}
 	if server != snapshot.ServerStartedAt || boot != "" && boot != store.BootID() {
-		if err := s.restoreWorkers(ctx, db, home, project, cfg, snapshot, restartCause(home, boot, snapshot.ServerStartedAt)); err != nil {
+		if err := s.restoreWorkers(ctx, db, home, project, cfg, snapshot, recoveryProgress{Server: current, Cause: restartCause(home, boot, snapshot.ServerStartedAt), Tasks: map[string]string{}}); err != nil {
 			return err
 		}
 	}
@@ -141,28 +143,41 @@ func sinceBoot(ticks string) string {
 	return " at " + time.Unix(booted+offset/100, 0).Format("15:04")
 }
 
-func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, snapshot herdr.Snapshot, cause string) error {
+// recoveryProgress outlives a daemon that stops during a restore. Tasks holds
+// the sentence of the Notice about each Task.
+type recoveryProgress struct {
+	Server, Cause string
+	Tasks         map[string]string
+}
+
+func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, snapshot herdr.Snapshot, progress recoveryProgress) error {
+	progressPath := recoveryPath(home, project.Name) + ".progress"
+	var earlier recoveryProgress
+	if data, _ := os.ReadFile(progressPath); json.Unmarshal(data, &earlier) == nil && earlier.Server == progress.Server {
+		progress = earlier
+	}
+	record := func(id, outcome string) error {
+		progress.Tasks[id] = outcome
+		return atomicfile.Write(progressPath, []byte(marshalJSON(progress)), 0o600)
+	}
 	tasks, err := db.LiveTasks(ctx, project.ID)
 	if err != nil {
 		return err
 	}
-	var restored, failed []string
 	for _, candidate := range tasks {
 		task, err := db.TaskByID(ctx, project.ID, candidate.ID)
 		if err != nil {
 			return err
 		}
-		if task.Declared == "fail" || !recoverableTask(task) {
+		id := taskIDString(task.Seq)
+		runs, outcome := id+" is running again", progress.Tasks[id]
+		if task.Declared == "fail" || !recoverableTask(task) || outcome != "" && outcome != runs {
 			continue
 		}
 		// The daemon resumes an unfinished command by itself.
-		if _, err := db.ActionByTask(ctx, task.ID); !store.IsNotFound(err) {
-			if err != nil {
-				return err
-			}
+		if _, err := db.ActionByTask(ctx, task.ID); err == nil {
 			continue
 		}
-		id := taskIDString(task.Seq)
 		pane, found := findTaskPane(snapshot.Panes, task)
 		if found && pane.WorkspaceID != project.HerdrWorkspaceID {
 			s.placeWorkerWorkspace(ctx, db, home, project.ID, task.ID, project.HerdrWorkspaceID, pane.WorkspaceID)
@@ -183,42 +198,44 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 		if found && running {
 			unconfined, err := s.taskHarnessUnconfined(ctx, task, pane, cfg.Sandbox.Confine, taskKind(cfg, task))
 			if err != nil && !missingPaneError(err) {
-				failed = append(failed, id+" could not be checked: "+truncate(err.Error(), 300))
+				if err := record(id, id+" could not be checked: "+truncate(err.Error(), 300)); err != nil {
+					return err
+				}
 				continue
 			}
 			if err == nil && !unconfined {
 				continue
 			}
 		}
+		if err := record(id, runs); err != nil {
+			return err
+		}
 		if _, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", true, 0, 0); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			failed = append(failed, id+" did not start: "+truncate(err.Error(), 300)+". Run `posse relaunch "+id+"`")
+			if err := record(id, id+" did not start: "+truncate(err.Error(), 300)+". Run `posse relaunch "+id+"`"); err != nil {
+				return err
+			}
 			// The old Worker may have recorded no exit. This row gives the Task its
 			// failure reason; it is settled because the recovery Notice names the Task.
 			if current, currentErr := db.TaskByID(ctx, project.ID, task.ID); currentErr == nil && !s.paneHasAgentAuthority(ctx, current.PaneID) {
-				if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_exited", Summary: task.Title + ": Worker exited", DataJSON: fmt.Sprintf(`{"task_launches":%d}`, current.Launches), CreatedAt: time.Now().UnixMilli()}); err != nil {
-					return err
-				}
-				if err := db.SettleExitNotices(ctx, task.ID); err != nil {
+				_, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_exited", Summary: task.Title + ": Worker exited", DataJSON: fmt.Sprintf(`{"task_launches":%d}`, current.Launches), CreatedAt: time.Now().UnixMilli()})
+				if err := errors.Join(err, db.SettleExitNotices(ctx, task.ID)); err != nil {
 					return err
 				}
 			}
-			continue
 		}
-		restored = append(restored, id)
 	}
-	if len(restored)+len(failed) == 0 {
+	summary := []string{progress.Cause}
+	for _, task := range tasks {
+		if outcome := progress.Tasks[taskIDString(task.Seq)]; outcome != "" {
+			summary = append(summary, outcome)
+		}
+	}
+	if len(summary) == 1 {
 		return nil
 	}
-	summary := []string{cause}
-	if len(restored) == 1 {
-		summary = append(summary, restored[0]+" is running again")
-	} else if len(restored) > 1 {
-		summary = append(summary, strings.Join(restored, ", ")+" are running again")
-	}
-	summary = append(summary, failed...)
-	_, err = db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "recovery", Summary: strings.Join(summary, ". ") + ".", DataJSON: marshalJSON(map[string]any{"server_started_at": snapshot.ServerStartedAt, "tasks": restored})})
+	_, err = db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "recovery", Summary: strings.Join(summary, ". ") + ".", DataJSON: marshalJSON(map[string]any{"server_started_at": snapshot.ServerStartedAt, "tasks": progress.Tasks})})
 	return err
 }
