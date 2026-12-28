@@ -38,9 +38,15 @@ func Install(root, binary, source string, args []string, leadWakes ...bool) ([]s
 		} else {
 			names = append(names, "PermissionRequest")
 		}
+		quotedBinary := "'" + strings.ReplaceAll(binary, "'", "'\\''") + "'"
 		for _, name := range names {
-			command := "'" + strings.ReplaceAll(binary, "'", "'\\''") + "' _event " + source + " " + name
-			hooks[name] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": 2}}}}
+			command := quotedBinary + " _event " + source + " " + name
+			hook := map[string]any{"type": "command", "command": command, "timeout": 2}
+			if name == "SessionStart" && source == "claude" && slices.Contains(leadWakes, true) {
+				// Release the previous session's claims before starting the waiter.
+				hook = claudeWakeHook(command + " && exec " + quotedBinary + " inbox --hook")
+			}
+			hooks[name] = []any{map[string]any{"hooks": []any{hook}}}
 			if source == "codex" {
 				// JSON strings are TOML strings; encode the array as a TOML inline table.
 				args = append(args, "-c", "hooks."+name+"=[{hooks=[{type=\"command\",command="+strconv.Quote(command)+",timeout=2}]}]")
@@ -50,9 +56,8 @@ func Install(root, binary, source string, args []string, leadWakes ...bool) ([]s
 			return append(args, "--enable", "hooks", "--dangerously-bypass-hook-trust"), nil
 		}
 		if slices.Contains(leadWakes, true) {
-			// exec keeps Claude Code the hook's parent. Its timer overflows above 2147483 s.
-			command := "exec '" + strings.ReplaceAll(binary, "'", "'\\''") + "' inbox --hook"
-			hooks["Stop"] = append(hooks["Stop"].([]any), map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "asyncRewake": true, "rewakeMessage": "[posse] Notices:", "rewakeSummary": "Posse Notices", "timeout": 2000000}}})
+			wake := claudeWakeHook("exec " + quotedBinary + " inbox --hook")
+			hooks["Stop"] = append(hooks["Stop"].([]any), map[string]any{"hooks": []any{wake}})
 		}
 		data, _ := json.Marshal(map[string]any{"hooks": hooks})
 		for file, content := range map[string][]byte{".claude-plugin/plugin.json": []byte(`{"name":"posse-events","version":"1.0.0"}`), "hooks/hooks.json": data} {
@@ -64,4 +69,9 @@ func Install(root, binary, source string, args []string, leadWakes ...bool) ([]s
 		return append(args, "--plugin-dir", root), nil
 	}
 	return args, nil
+}
+
+func claudeWakeHook(command string) map[string]any {
+	// Claude's hook timer overflows above 2147483 seconds.
+	return map[string]any{"type": "command", "command": command, "asyncRewake": true, "rewakeMessage": "[posse] Notices:", "rewakeSummary": "Posse Notices", "timeout": 2000000}
 }
