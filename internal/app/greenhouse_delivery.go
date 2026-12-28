@@ -119,7 +119,8 @@ func requireGreenhouseMember(ctx context.Context, cfg config.Config, kind string
 		key = "repositories." + target.Name + ".delivery"
 	}
 	fix := "Use `posse config set " + key + " pr --project " + cfg.ProjectName + "`"
-	if kind == store.ProjectKindRepo && originHost(ctx, target.Root) == "local" {
+	// originHost applies url.*.insteadOf, so an alias of github.com passes.
+	if host := originHost(ctx, target.Root); kind == store.ProjectKindRepo && (host == "local" || host == "github.com") {
 		return nil
 	}
 	remote, err := gitOutput(ctx, target.Root, "config", "--get", "remote.origin.url")
