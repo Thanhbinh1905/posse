@@ -232,14 +232,14 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return err
 	}
 	for _, member := range members {
-		if project.Kind == store.ProjectKindWorkspace && brief.Type == "change" && member.MergeMode == "greenhouse" {
+		if brief.Type == "change" && member.MergeMode == "greenhouse" {
 			if err := validateGreenhouseTitle(brief.Title); err != nil {
 				return cli.Fail("brief_invalid", "title "+err.Error())
 			}
 			if err := requireGreenhouseInstalled(home); err != nil {
 				return err
 			}
-			if err := requireGreenhouseMember(ctx.Context, cfg, member.repoTarget); err != nil {
+			if err := requireGreenhouseMember(ctx.Context, cfg, project.Kind, member.repoTarget); err != nil {
 				return err
 			}
 			if delivery := mirrorDelivery(ctx.Context, project, cfg, member.repoTarget); delivery != "greenhouse" {

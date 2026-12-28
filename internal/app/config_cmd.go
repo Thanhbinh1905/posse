@@ -174,10 +174,10 @@ func printConfigChange(ctx *axi.Context, db *store.DB, home, scope string, resul
 		cfg, _ := config.LoadReadOnly(home, project.Name)
 		targets, _ := projectTargets(ctx.Context, db, project)
 		for _, target := range targets {
-			if project.Kind != store.ProjectKindWorkspace || scope != "" && scope != project.Name || memberMergeMode(cfg, target.Name, originHost(ctx.Context, target.Root)) != "greenhouse" || originHost(ctx.Context, target.Root) == "" {
+			if scope != "" && scope != project.Name || memberMergeMode(cfg, target.Name, originHost(ctx.Context, target.Root)) != "greenhouse" || originHost(ctx.Context, target.Root) == "" {
 				continue
 			}
-			if refusal, ok := errors.AsType[*cli.Error](requireGreenhouseMember(ctx.Context, cfg, target)); ok {
+			if refusal, ok := errors.AsType[*cli.Error](requireGreenhouseMember(ctx.Context, cfg, project.Kind, target)); ok {
 				warnings = append(warnings, refusal.Message+". "+refusal.Help[0])
 			}
 		}

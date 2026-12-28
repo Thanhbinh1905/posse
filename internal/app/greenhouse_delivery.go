@@ -113,8 +113,16 @@ func requireGreenhousePipeline(ctx context.Context, home, projectName string, ta
 }
 
 // Greenhouse opens pull requests only on github.com.
-func requireGreenhouseMember(ctx context.Context, cfg config.Config, target repoTarget) error {
-	fix := "Use `posse config set repositories." + target.Name + ".delivery pr --project " + cfg.ProjectName + "`"
+func requireGreenhouseMember(ctx context.Context, cfg config.Config, kind string, target repoTarget) error {
+	key := "delivery"
+	if kind == store.ProjectKindWorkspace {
+		key = "repositories." + target.Name + ".delivery"
+	}
+	fix := "Use `posse config set " + key + " pr --project " + cfg.ProjectName + "`"
+	// originHost applies url.*.insteadOf, so an alias of github.com passes.
+	if host := originHost(ctx, target.Root); kind == store.ProjectKindRepo && (host == "local" || host == "github.com") {
+		return nil
+	}
 	remote, err := gitOutput(ctx, target.Root, "config", "--get", "remote.origin.url")
 	if err != nil {
 		return cli.Fail("config_invalid", "member "+target.Name+" has no origin and can only Merge locally", "Add an origin or set repositories."+target.Name+".delivery to local")
@@ -157,7 +165,7 @@ func requireRepositorySetting(ctx context.Context, db *store.DB, home string, pr
 			return err
 		}
 		if delivery == "greenhouse" {
-			return requireGreenhouseMember(ctx, cfg, target)
+			return requireGreenhouseMember(ctx, cfg, project.Kind, target)
 		}
 		if delivery == "pr" && originHost(ctx, target.Root) == "" {
 			return cli.Fail("config_invalid", "member "+member+" has no origin and can only Merge locally", "Add an origin or set "+key+" to local")
@@ -175,7 +183,7 @@ func requireRepositorySetting(ctx context.Context, db *store.DB, home string, pr
 		if cfg.Repositories[target.Name].Delivery != "" || originHost(ctx, target.Root) == "" {
 			continue
 		}
-		if err := requireGreenhouseMember(ctx, cfg, target); err != nil {
+		if err := requireGreenhouseMember(ctx, cfg, project.Kind, target); err != nil {
 			return err
 		}
 	}
