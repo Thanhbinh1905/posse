@@ -169,9 +169,13 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 		}
 		running := task.AgentServerStartedAt == snapshot.ServerStartedAt && hasLiveAgent(pane) || task.AgentServerStartedAt == "" && paneAgentRunning(pane)
 		if found && !running {
-			// A live handoff replaces the Herdr server but keeps the processes, and
-			// Herdr detects their agents only later.
+			// A new Herdr server lists its panes before it starts their shells.
 			info, err := s.paneProcesses(ctx, pane.PaneID)
+			for deadline := time.Now().Add(leadDetectWait); (err != nil || !store.ProcessAlive(info.ShellPID)) && ctx.Err() == nil && time.Now().Before(deadline); {
+				time.Sleep(100 * time.Millisecond)
+				info, err = s.paneProcesses(ctx, pane.PaneID)
+			}
+			// A live handoff keeps the processes, and Herdr detects their agents only later.
 			running = err == nil && slices.ContainsFunc(info.ForegroundProcesses, func(process paneForegroundProcess) bool {
 				return processRunsAgent(process.Name, info.ForegroundProcesses, process.PID, taskKind(cfg, task)) && processInTask(process.PID, home, project.Name, task)
 			})
