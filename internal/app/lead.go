@@ -287,6 +287,11 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 		return err
 	}
 	project, recorded, registered, dbErr := s.upProject(ctx.Context, home, dir)
+	// The first process after a crash locks the database while it recovers it.
+	for deadline := time.Now().Add(leadDetectWait); parsed.Reopened && store.IsBusy(dbErr) && time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		project, recorded, registered, dbErr = s.upProject(ctx.Context, home, dir)
+	}
 	if _, refused := errors.AsType[*axi.Error](dbErr); refused {
 		return dbErr
 	}
@@ -314,7 +319,10 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 	}
 	endedPaneID := ""
 	if parsed.Reopened {
-		if registered && !projectUp(project) {
+		if dbErr != nil {
+			return dbErr
+		}
+		if !projectUp(project) {
 			return cli.Fail("lead_missing", "Project "+project.Name+" is stopped", "Run `posse up` to start it")
 		}
 		// The User may have moved the Lead next to another Project's Lead. Herdr
