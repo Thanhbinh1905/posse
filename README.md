@@ -54,6 +54,8 @@ Projects share the global config. `posse config set` and `posse config unset` re
 
 Task types are `change`, `research`, and `review`.
 
+Research Tasks start from local Git refs, even when origin is reachable. `posse start` warns that it did not check origin. Update the local checkout first if the Research Task needs newer commits.
+
 Delivery modes are:
 
 - `greenhouse`: the Worker runs the Greenhouse pipeline.
