@@ -168,6 +168,9 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 				} else if actionErr == nil {
 					state.startResumed = true
 				}
+				if err := s.continueFailedTurns(passContext, db, project); err != nil {
+					logf("continue failed turns: %v", err)
+				}
 				err := s.wakeLead(passContext, db, project, state)
 				if failure := fmt.Sprint(err); failure != state.wakeFailure {
 					if state.wakeFailure = failure; err != nil {

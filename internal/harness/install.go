@@ -57,7 +57,9 @@ func Install(root, binary, source string, args []string, leadWakes ...bool) ([]s
 		}
 		if slices.Contains(leadWakes, true) {
 			wake := claudeWakeHook("exec " + quotedBinary + " inbox --hook")
-			hooks["Stop"] = append(hooks["Stop"].([]any), map[string]any{"hooks": []any{wake}})
+			for _, name := range []string{"Stop", "StopFailure"} {
+				hooks[name] = append(hooks[name].([]any), map[string]any{"hooks": []any{wake}})
+			}
 		}
 		data, _ := json.Marshal(map[string]any{"hooks": hooks})
 		for file, content := range map[string][]byte{".claude-plugin/plugin.json": []byte(`{"name":"posse-events","version":"1.0.0"}`), "hooks/hooks.json": data} {

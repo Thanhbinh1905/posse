@@ -52,6 +52,9 @@ func Map(source, name string, raw []byte) (kind string, skills []string) {
 	case "claude StopFailure":
 		if e := text(p, "error"); e == "rate_limit" || e == "billing_error" {
 			kind = "usage_limit"
+		} else if e == "server_error" {
+			// Claude Code reports a lost connection and an HTTP 5xx response with this one code.
+			kind = "provider_error"
 		}
 	case "claude PostToolUse":
 		skills = toolSkills(text(p, "tool_name"), object(p, "tool_input"))
@@ -109,17 +112,18 @@ func ProviderError(raw []byte) string {
 	if json.Unmarshal(raw, &p) != nil {
 		return ""
 	}
+	message := text(p, "last_assistant_message")
 	messages, _ := p["messages"].([]any)
-	for i := len(messages) - 1; i >= 0; i-- {
-		if v, ok := messages[i].(map[string]any); ok && text(v, "role") == "assistant" && text(v, "stopReason") == "error" && text(v, "errorMessage") != "" {
-			errorText := strings.Join(strings.Fields(text(v, "errorMessage")), " ")
-			if runes := []rune(errorText); len(runes) > 200 {
-				return string(runes[:200])
-			}
-			return errorText
+	for i := len(messages) - 1; i >= 0 && message == ""; i-- {
+		if v, ok := messages[i].(map[string]any); ok && text(v, "role") == "assistant" && text(v, "stopReason") == "error" {
+			message = text(v, "errorMessage")
 		}
 	}
-	return ""
+	message = strings.Join(strings.Fields(message), " ")
+	if runes := []rune(message); len(runes) > 200 {
+		return string(runes[:200])
+	}
+	return message
 }
 
 func text(p map[string]any, key string) string           { s, _ := p[key].(string); return s }
