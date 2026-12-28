@@ -1555,6 +1555,16 @@ func (db *DB) HasDeliveryInProgress(ctx context.Context, taskID, activeBefore in
 	return active, err
 }
 
+// DeliveryInFlight reports a delivery whose owner can still finish it, unlike
+// one already reported as uncertain.
+func (db *DB) DeliveryInFlight(ctx context.Context, taskID, activeBefore int64) (bool, error) {
+	var inFlight bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m WHERE m.task_id=? AND m.status IN ('claimed','interrupting','submitting') AND m.claimed_at>? AND NOT EXISTS (
+	SELECT 1 FROM inbox n WHERE n.task_id=m.task_id AND n.kind='message_delivery_uncertain' AND json_extract(n.data_json, '$.message_id')=m.id
+))`, taskID, activeBefore).Scan(&inFlight)
+	return inFlight, err
+}
+
 // RefreshMessageDeliveryClaims extends the lease while the command owns its
 // submission. Interrupt redirects refresh their whole reserved queue; ordinary
 // sends refresh only their own claim. Uncertain rows remain held after exit.
