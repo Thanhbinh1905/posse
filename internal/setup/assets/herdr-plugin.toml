@@ -2,8 +2,11 @@ id = "posse.herdr"
 name = "Posse"
 version = {{VERSION}}
 min_herdr_version = "0.9.0"
-description = "Records pane exits for Posse."
+description = "Records pane exits for Posse and restores its Workers after a restart."
 platforms = ["linux", "macos"]
+
+[[startup]]
+command = [{{POSSE_BINARY}}, "_event", "herdr", "startup"]
 
 [[events]]
 on = "pane.exited"

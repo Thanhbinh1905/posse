@@ -159,11 +159,11 @@ func environment(parent []string, home string) []string {
 	env := []string{"POSSE_HOME=" + home}
 	for _, entry := range parent {
 		key, _, found := strings.Cut(entry, "=")
-		if !found || key == "" || key == "POSSE_HOME" || key == "PWD" || strings.HasPrefix(key, "POSSE_TASK") || strings.HasPrefix(key, "POSSE_INTENT_") || strings.HasPrefix(key, "GIT_") {
+		if !found || key == "" || key == "POSSE_HOME" || key == "PWD" || strings.HasPrefix(key, "POSSE_TASK") || strings.HasPrefix(key, "POSSE_INTENT_") || strings.HasPrefix(key, "HERDR_PLUGIN_") || strings.HasPrefix(key, "GIT_") {
 			continue
 		}
 		switch key {
-		case "POSSE_WORKER_HOME", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "HERDR_TAB_ID", "HERDR_PLUGIN_EVENT", "HERDR_PLUGIN_EVENT_JSON":
+		case "POSSE_WORKER_HOME", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "HERDR_TAB_ID":
 			continue
 		}
 		env = append(env, entry)

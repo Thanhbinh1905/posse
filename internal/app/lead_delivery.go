@@ -59,6 +59,10 @@ func backgroundAlternative(kind config.Kind) string {
 	return ""
 }
 
+func claudeLeadHasWakeHook(cfg config.Config, kind string) bool {
+	return kind == "claude" && noticeDelivery(cfg.Kinds[kind]) == config.NoticeDeliveryWatch
+}
+
 func noticeDelivery(kind config.Kind) string {
 	if kind.NoticeDelivery == "" {
 		return config.NoticeDeliveryPrompt
@@ -75,7 +79,7 @@ type leadLaunch struct {
 }
 
 func (s *Service) prepareLeadLaunch(home string, project store.Project, cfg config.Config, kind string) (leadLaunch, error) {
-	instructions, err := renderLeadInstructions(home, project, cfg, kind)
+	instructions, err := renderLeadInstructionsForSession(home, project, cfg, kind, claudeLeadHasWakeHook(cfg, kind))
 	if err != nil {
 		return leadLaunch{}, err
 	}
@@ -186,6 +190,12 @@ func (s *Service) leadLaunchWith(home string, project store.Project, cfg config.
 	launch.Env, err = eventEnvironment(home, project.Name, "", filepath.Join(home, "projects", project.Name, "events"), kind, launch.Env)
 	if err != nil {
 		return leadLaunch{}, err
+	}
+	if kind == "claude" {
+		launch.Env[claudeHookEnv] = "0"
+		if claudeLeadHasWakeHook(cfg, kind) {
+			launch.Env[claudeHookEnv] = "1"
+		}
 	}
 	launch.Opening = []string{leadSetupPrompt}
 	if kind == "opencode" {
