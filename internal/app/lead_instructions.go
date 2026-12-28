@@ -1,6 +1,9 @@
 package app
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -8,7 +11,53 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+const claudeHookEnv = "POSSE_CLAUDE_HOOK"
+
 func renderLeadInstructions(home string, project store.Project, cfg config.Config, kind string) (string, error) {
+	claudeHook := os.Getenv(claudeHookEnv)
+	if claudeHook == "" {
+		claudeHook = "0"
+		if claudeLeadSession(home, project) && claudeWakeHookInstalled(home, project) {
+			claudeHook = "1"
+		}
+	}
+	return renderLeadInstructionsForSession(home, project, cfg, kind, claudeHook == "1")
+}
+
+func claudeLeadSession(home string, project store.Project) bool {
+	return os.Getenv("POSSE_HOME") == home && os.Getenv("POSSE_PROJECT") == project.Name && os.Getenv("POSSE_TASK") == ""
+}
+
+func claudeWakeHookInstalled(home string, project store.Project) bool {
+	path := filepath.Join(home, "projects", project.Name, "events", "hooks", "hooks.json")
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var hooks struct {
+		Hooks struct {
+			Stop []struct {
+				Hooks []struct {
+					Command     string `json:"command"`
+					AsyncRewake bool   `json:"asyncRewake"`
+				} `json:"hooks"`
+			} `json:"Stop"`
+		} `json:"hooks"`
+	}
+	if json.Unmarshal(contents, &hooks) != nil {
+		return false
+	}
+	for _, group := range hooks.Hooks.Stop {
+		for _, hook := range group.Hooks {
+			if hook.AsyncRewake && strings.Contains(hook.Command, " inbox --hook") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func renderLeadInstructionsForSession(home string, project store.Project, cfg config.Config, kind string, claudeHook bool) (string, error) {
 	preferences, err := preferenceSources(home, project, "lead")
 	if err != nil {
 		return "", err
@@ -20,7 +69,7 @@ func renderLeadInstructions(home string, project store.Project, cfg config.Confi
 		}
 	}
 	delivery := noticeDelivery(cfg.Kinds[kind])
-	if kind == "claude" && delivery == config.NoticeDeliveryWatch {
+	if kind == "claude" && delivery == config.NoticeDeliveryWatch && claudeHook {
 		delivery = "claude-hook"
 	}
 	text := posseproject.LeadInstructions(posseproject.Lead{
