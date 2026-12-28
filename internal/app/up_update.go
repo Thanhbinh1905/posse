@@ -29,7 +29,7 @@ func (s *Service) up(ctx *axi.Context, args []string) error {
 	if parsed.Setup {
 		return s.setUpLead(ctx, parsed)
 	}
-	if s.herdrContext == nil || !s.herdrContext() {
+	if parsed.Reopened || s.herdrContext == nil || !s.herdrContext() {
 		return s.upCore(ctx, parsed)
 	}
 	checkCtx, cancel := context.WithTimeout(ctx.Context, time.Second)

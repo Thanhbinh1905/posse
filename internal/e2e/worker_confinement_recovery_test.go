@@ -27,8 +27,7 @@ func withoutEnvironment(env []string, key string) []string {
 }
 
 func TestWorkerMessageWithUnsetPosseHomeUsesHomePointer(t *testing.T) {
-	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{symlinkHome: true})
-	f.leadEnv = setEnv(f.leadEnv, "POSSE_TEST_CONFINE", "1")
+	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{symlinkHome: true, confine: true})
 	task := f.start(t, "t1", "Home pointer delivery", "home-pointer-delivery")
 	if _, err := f.client.Run(context.Background(), "pane", "report-agent", task.PaneID, "--source", "posse.fake", "--agent", "claude", "--state", "idle"); err != nil {
 		t.Fatal(err)
@@ -71,8 +70,7 @@ func TestWorkerMessageWithUnsetPosseHomeUsesHomePointer(t *testing.T) {
 }
 
 func TestUnconfinedWorkerMessageWaitsForRelaunch(t *testing.T) {
-	f := newWorkerTabsFixture(t)
-	f.leadEnv = setEnv(f.leadEnv, "POSSE_TEST_CONFINE", "1")
+	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{confine: true})
 	task := f.start(t, "t1", "Unconfined recovery", "unconfined-recovery")
 	f.exitWorker(t, "t1")
 	_ = os.Remove(filepath.Join(task.WorktreePath, ".posse-e2e-agent-exit"))
@@ -127,8 +125,7 @@ func TestUnconfinedWorkerMessageWaitsForRelaunch(t *testing.T) {
 	}
 }
 func TestUnconfinedOpenCodeWorkerIsNotHeldOrRelaunched(t *testing.T) {
-	f := newWorkerTabsFixture(t)
-	f.leadEnv = setEnv(f.leadEnv, "POSSE_TEST_CONFINE", "1")
+	f := newWorkerTabsFixtureWithOptions(t, workerTabsOptions{confine: true})
 	if err := os.Symlink("claude", filepath.Join(f.root, "bin", "opencode")); err != nil {
 		t.Fatal(err)
 	}

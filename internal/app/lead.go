@@ -24,6 +24,7 @@ type upArgs struct {
 	Replace     bool
 	Yes         bool
 	Setup       bool
+	Reopened    bool
 	Quote       string
 	Positionals []string
 }
@@ -65,6 +66,8 @@ func parseUpArgs(args []string) (upArgs, error) {
 				return upArgs{}, axi.Usage("--yes does not take a value")
 			}
 			result.Yes = true
+		case "reopened":
+			result.Reopened = true
 		case "instructions":
 			if hasValue {
 				return upArgs{}, axi.Usage("--instructions does not take a value")
@@ -284,6 +287,11 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 		return err
 	}
 	project, recorded, registered, dbErr := s.upProject(ctx.Context, home, dir)
+	// The first process after a crash locks the database while it recovers it.
+	for deadline := time.Now().Add(leadDetectWait); parsed.Reopened && store.IsBusy(dbErr) && time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		project, recorded, registered, dbErr = s.upProject(ctx.Context, home, dir)
+	}
 	if _, refused := errors.AsType[*axi.Error](dbErr); refused {
 		return dbErr
 	}
@@ -309,6 +317,18 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 		}
 		project = store.Project{Name: detected.Name, Kind: detected.Kind, Root: detected.Root}
 	}
+	endedPaneID := ""
+	if parsed.Reopened {
+		if dbErr != nil {
+			return dbErr
+		}
+		if !projectUp(project) {
+			return cli.Fail("lead_missing", "Project "+project.Name+" is stopped", "Run `posse up` to start it")
+		}
+		// The User may have moved the Lead next to another Project's Lead. Herdr
+		// still lists the agent of the earlier server in this pane.
+		callerWorkspaceID, endedPaneID = "", callerPaneID
+	}
 	if err := refuseForeignLeadWorkspace(snapshot, project, callerPaneID, callerWorkspaceID); err != nil {
 		return err
 	}
@@ -326,7 +346,7 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 			setup.Register = detected.Name
 		}
 	}
-	lead, running := liveLead(snapshot, project, "")
+	lead, running := liveLead(snapshot, project, endedPaneID)
 	if running && lead.PaneID == callerPaneID && !parsed.Replace {
 		return cli.Fail("lead_exists", fmt.Sprintf("Project %s already has a %s Lead running in this pane", project.Name, lead.Agent))
 	}
