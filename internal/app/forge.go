@@ -303,7 +303,7 @@ func gitlabObservationWithChecks(ctx context.Context, forge repositoryForge, tas
 		review = "CHANGES_REQUESTED"
 	}
 	mergeable := "UNKNOWN"
-	if mr.HasConflicts || mr.MergeStatus == "conflict" {
+	if mr.HasConflicts {
 		mergeable = "CONFLICTING"
 	} else if mr.MergeStatus == "mergeable" {
 		mergeable = "MERGEABLE"
