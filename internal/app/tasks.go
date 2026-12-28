@@ -272,7 +272,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			_ = admissionLock.Close()
 		}
 	}()
-	sequence, taken, err := nextTaskSequence(ctx.Context, db, project, home, members)
+	sequence, taken, err := nextTaskSequence(ctx.Context, db, project, home, members, brief.Type == "research")
 	if err != nil {
 		return err
 	}
@@ -395,11 +395,20 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	worktreeLabel := task.PaneLabel
 	kind := taskKind(cfg, task)
 	var submoduleWarnings []any
+	localRefFallback := ""
 	err := s.runActionStep(ctx.Context, db, intent, "sandbox.acquire", func() error {
 		var acquireErr error
-		task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
+		task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext, &localRefFallback)
 		if acquireErr != nil {
 			return acquireErr
+		}
+		if localRefFallback != "" {
+			submoduleWarnings = append(submoduleWarnings, localRefFallback)
+			if !report {
+				if err := db.CreateNoticeOnce(ctx.Context, store.Notice{ProjectID: project.ID, TaskID: taskID, Kind: "local_refs", Summary: task.Title + ": " + localRefFallback, DataJSON: `{}`, CreatedAt: currentTime()}, "local_refs"); err != nil {
+					return err
+				}
+			}
 		}
 		for _, member := range members {
 			missing, err := missingSubmodules(ctx.Context, filepath.Join(task.WorktreePath, member.Path), false)
@@ -808,7 +817,7 @@ func branchTaken(branch, location string) error {
 
 // Check the repository or selected workspace Members before inserting the Task.
 // A later checkout -b still guards races; unrelated Members cannot block admission.
-func taskBranchAvailableForBranch(ctx context.Context, db *store.DB, project store.Project, branch string, selected []taskMember) error {
+func taskBranchAvailableForBranch(ctx context.Context, db *store.DB, project store.Project, branch string, selected []taskMember, localOnly ...bool) error {
 	targets := []repoTarget{{Name: project.Name, Root: project.Root}}
 	if project.HasMembers() {
 		targets = make([]repoTarget, 0, len(selected))
@@ -816,10 +825,10 @@ func taskBranchAvailableForBranch(ctx context.Context, db *store.DB, project sto
 			targets = append(targets, member.repoTarget)
 		}
 	}
-	return taskBranchAvailableForRef(ctx, db, project, branch, targets)
+	return taskBranchAvailableForRef(ctx, db, project, branch, targets, localOnly...)
 }
 
-func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.Project, branch string, targets []repoTarget) error {
+func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.Project, branch string, targets []repoTarget, localOnly ...bool) error {
 	used, err := db.TaskBranchExists(ctx, project.ID, branch)
 	if err != nil {
 		return err
@@ -841,7 +850,7 @@ func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.
 				return branchTaken(branch, "in repository "+repository+" at ref "+found)
 			}
 		}
-		if _, err := gitOutput(ctx, target.Root, "remote", "get-url", "origin"); err == nil {
+		if _, err := gitOutput(ctx, target.Root, "remote", "get-url", "origin"); err == nil && (len(localOnly) == 0 || !localOnly[0]) {
 			remoteRef := "refs/heads/" + branch
 			found, err := gitOutput(ctx, target.Root, "ls-remote", "--heads", "origin", remoteRef)
 			if err != nil {
@@ -857,13 +866,13 @@ func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.
 
 // nextTaskSequence passes over numbers whose Task branch is taken and lists them
 // for admission. A leftover branch is neither reused nor deleted.
-func nextTaskSequence(ctx context.Context, db *store.DB, project store.Project, home string, members []taskMember) (int, []int, error) {
+func nextTaskSequence(ctx context.Context, db *store.DB, project store.Project, home string, members []taskMember, localOnly bool) (int, []int, error) {
 	sequence, err := db.NextTaskSequence(ctx, project.ID)
 	var taken []int
 	for ; err == nil; sequence++ {
 		var busy bool
 		if busy, err = taskSequenceOccupied(project, home, nil)(sequence); err == nil && !busy {
-			if err = taskBranchAvailableForBranch(ctx, db, project, store.TaskBranchName(sequence), members); err == nil {
+			if err = taskBranchAvailableForBranch(ctx, db, project, store.TaskBranchName(sequence), members, localOnly); err == nil {
 				return sequence, taken, nil
 			}
 			if cli.Is(err, "sandbox_exists") {

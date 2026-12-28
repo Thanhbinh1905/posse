@@ -60,7 +60,7 @@ func selectedBaseCommit(ctx context.Context, root, ref string) (string, error) {
 	return gitOutput(ctx, root, "rev-parse", "--verify", ref+"^{commit}")
 }
 
-func taskCheckoutBase(ctx context.Context, root string, task store.Task, member, fallback string) (string, error) {
+func taskCheckoutBase(ctx context.Context, root string, task store.Task, member, fallback string, localFallback ...*string) (string, error) {
 	plan, err := task.AdmittedBrief()
 	if err != nil || plan == nil {
 		return fallback, err
@@ -78,11 +78,29 @@ func taskCheckoutBase(ctx context.Context, root string, task store.Task, member,
 	if commit == "" {
 		if len(plan.Dependencies) > 0 {
 			branch := strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/origin/"), "refs/heads/")
+			offline := ""
 			if _, err := gitOutput(ctx, root, "remote", "get-url", "origin"); err == nil {
 				if _, err := gitFetch(ctx, root, "origin", "refs/heads/"+branch); err != nil {
+					if task.Type != "research" {
+						return "", err
+					}
+					if _, reachableErr := gitOutput(ctx, root, "ls-remote", "--heads", "origin", "refs/heads/"+branch); reachableErr == nil {
+						return "", err
+					}
+					offline = "was unreachable"
+				} else {
+					ref = "refs/remotes/origin/" + branch
+				}
+			} else if task.Type == "research" {
+				offline = "is not configured"
+			}
+			if offline != "" {
+				if ref, err = defaultBranchBase(ctx, store.Project{Root: root, DefaultBranch: branch}); err != nil {
 					return "", err
 				}
-				ref = "refs/remotes/origin/" + branch
+				if len(localFallback) > 0 {
+					*localFallback[0] = "Research Task uses local refs; origin " + offline
+				}
 			}
 			return gitOutput(ctx, root, "rev-parse", "--verify", ref+"^{commit}")
 		}

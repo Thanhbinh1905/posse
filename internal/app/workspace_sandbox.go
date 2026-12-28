@@ -229,7 +229,7 @@ func memberBaseRef(target repoTarget, hasOrigin bool) string {
 	return "refs/heads/" + target.DefaultBranch
 }
 
-func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, members []taskMember, home string, _ string, setup []string, rootContext string) (string, error) {
+func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, project store.Project, task store.Task, members []taskMember, home string, _ string, setup []string, rootContext string, localFallback ...*string) (string, error) {
 	path := filepath.Join(home, "tasks", project.Name, taskIDString(task.Seq), project.Name)
 	if err := db.SetTaskWorktree(ctx, task.ID, path); err != nil {
 		return path, err
@@ -254,12 +254,12 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 	rows := make([]store.TaskRepo, 0, len(members))
 	for _, member := range members {
 		worktree := filepath.Join(path, member.Path)
-		base, err := addWorkspaceMember(ctx, home, project, task, member, worktree)
+		base, err := addWorkspaceMember(ctx, home, project, task, member, worktree, localFallback...)
 		if err != nil {
 			return path, err
 		}
 		baseRef := base
-		if project.Kind == store.ProjectKindRepo {
+		if task.Type != "research" && project.Kind == store.ProjectKindRepo {
 			baseRef = member.BaseRef
 			if plan, planErr := task.AdmittedBrief(); planErr == nil && plan != nil {
 				for _, selected := range plan.Execution.Members {
@@ -396,10 +396,10 @@ func validateWorkspaceRootChanges(home string, project store.Project, task store
 	return fmt.Errorf("shared workspace-root files changed: %q; this Task's root context is read-only", changed)
 }
 
-func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string) (string, error) {
+func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string, localFallback ...*string) (string, error) {
 	view := project
 	view.Root, view.DefaultBranch = member.Root, member.DefaultBranch
-	mirror, err := ensureRepositoryMirror(ctx, home, view, member.repoTarget, member.TargetBranch)
+	mirror, err := ensureRepositoryMirror(ctx, home, view, member.repoTarget, member.TargetBranch, task.Type == "research")
 	if err != nil {
 		return "", err
 	}
@@ -409,11 +409,17 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 		_, err = gitOutput(ctx, mirror, "worktree", "add", "--orphan", "-b", task.Branch, path)
 		return member.BaseRef, err
 	}
-	base, err := taskCheckoutBase(ctx, member.Root, task, member.Name, member.BaseRef)
+	plan, _ := task.AdmittedBrief()
+	var base string
+	if task.Type == "research" && (plan == nil || len(plan.Dependencies) == 0) {
+		base, err = defaultBranchBase(ctx, view)
+	} else {
+		base, err = taskCheckoutBase(ctx, member.Root, task, member.Name, member.BaseRef, localFallback...)
+	}
 	if err != nil {
 		return "", err
 	}
-	if project.Kind == store.ProjectKindRepo || strings.HasPrefix(base, "refs/heads/") {
+	if task.Type == "research" || project.Kind == store.ProjectKindRepo || strings.HasPrefix(base, "refs/heads/") {
 		base, err = gitOutput(ctx, member.Root, "rev-parse", "--verify", base+"^{commit}")
 		if err != nil {
 			return "", err
