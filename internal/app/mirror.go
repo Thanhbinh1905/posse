@@ -248,7 +248,12 @@ func migrateMirrorHook(ctx context.Context, db *store.DB, mirror, member string,
 			}
 		}
 	}
-	return removeMirrorPushHook(mirror)
+	// Another pre-push here is the repository's own, which posse-hooks forwards to.
+	legacy := filepath.Join(mirror, "hooks", "pre-push")
+	if content, _ := os.ReadFile(legacy); string(content) == mirrorPushHook {
+		return os.Remove(legacy)
+	}
+	return nil
 }
 
 func removeMirrorPushHook(mirror string) error {
