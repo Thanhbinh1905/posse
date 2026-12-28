@@ -79,25 +79,33 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		if err != nil {
 			origin = repo.Root
 		}
+		staging := mirror + ".new"
+		_ = os.RemoveAll(staging)
 		source := origin
 		if localOnly {
 			source = repo.Root
 		}
-		if _, err := gitOutput(ctx, repo.Root, "clone", "--bare", "--no-hardlinks", source, mirror); err != nil {
+		if _, err := gitOutput(ctx, repo.Root, "clone", "--bare", "--no-hardlinks", source, staging); err != nil {
 			return "", err
 		}
 		if localOnly {
 			if repo.OriginHost == "local" && !strings.Contains(origin, "://") && !filepath.IsAbs(origin) {
 				origin = filepath.Join(repo.Root, origin)
 			}
-			if _, err := gitOutput(ctx, mirror, "remote", "set-url", "origin", origin); err != nil {
+			if _, err := gitOutput(ctx, staging, "remote", "set-url", "origin", origin); err != nil {
 				return "", err
 			}
-			if _, err := gitFetch(ctx, mirror, repo.Root, "+refs/remotes/origin/*:refs/remotes/origin/*", "+refs/remotes/origin/*:refs/heads/*", "^refs/remotes/origin/HEAD"); err != nil {
+			if _, err := gitFetch(ctx, staging, repo.Root, "+refs/remotes/origin/*:refs/remotes/origin/*"); err != nil {
 				return "", err
+			}
+			for _, branch := range []string{project.DefaultBranch, target} {
+				_, _ = gitOutput(ctx, staging, "update-ref", "refs/heads/"+branch, "refs/remotes/origin/"+branch)
 			}
 		}
-		if _, err := gitOutput(ctx, mirror, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
+		if _, err := gitOutput(ctx, staging, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
+			return "", err
+		}
+		if err := os.Rename(staging, mirror); err != nil {
 			return "", err
 		}
 	}
