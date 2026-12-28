@@ -530,6 +530,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 					if err := s.recoverWorkers(ctx, db, home, project, cfg, result.Snapshot); err != nil {
 						return cfg, herdrError(err)
 					}
+					s.reportResumeCommands(ctx, project, result.Snapshot)
 					count, failures[0] = s.refillQueuedTasks(ctx, db, project, cfg, true)
 					skipped = failures[0]
 					if options.admitted != nil {
