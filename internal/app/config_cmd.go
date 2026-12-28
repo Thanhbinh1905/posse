@@ -174,7 +174,7 @@ func printConfigChange(ctx *axi.Context, db *store.DB, home, scope string, resul
 		cfg, _ := config.LoadReadOnly(home, project.Name)
 		targets, _ := projectTargets(ctx.Context, db, project)
 		for _, target := range targets {
-			if project.Kind != store.ProjectKindWorkspace || scope != "" && scope != project.Name || mirrorDelivery(ctx.Context, project, cfg, target) != "greenhouse" || originHost(ctx.Context, target.Root) == "" {
+			if project.Kind != store.ProjectKindWorkspace || scope != "" && scope != project.Name || memberMergeMode(cfg, target.Name, originHost(ctx.Context, target.Root)) != "greenhouse" || originHost(ctx.Context, target.Root) == "" {
 				continue
 			}
 			if refusal, ok := errors.AsType[*cli.Error](requireGreenhouseMember(ctx.Context, cfg, target)); ok {
