@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
@@ -168,6 +169,11 @@ func migrateProjectMirrorHooks(ctx context.Context, home string, db *store.DB, p
 		return err
 	}
 	for _, target := range targets {
+		// The stored origin is stale for a member that gained one after registration.
+		target.OriginHost = ""
+		if target.Greenhouse, err = openGreenhouseMember(ctx, db, project, target.Name); err != nil {
+			return err
+		}
 		if mirrorDelivery(ctx, project, cfg, target) != "greenhouse" {
 			continue
 		}
@@ -184,6 +190,25 @@ func migrateProjectMirrorHooks(ctx context.Context, home string, db *store.DB, p
 		}
 	}
 	return nil
+}
+
+// openGreenhouseMember reports whether an open Task Merges the member through
+// Greenhouse, which refuses the push hook of the mirror they share.
+func openGreenhouseMember(ctx context.Context, db *store.DB, project store.Project, name string) (bool, error) {
+	tasks, err := db.OpenTasks(ctx, project.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, task := range tasks {
+		plan, err := task.AdmittedBrief()
+		if err != nil {
+			return false, err
+		}
+		if plan != nil && slices.ContainsFunc(plan.Execution.Members, func(member store.Member) bool { return member.Name == name && member.Delivery == "greenhouse" }) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func removeMirrorPushHook(mirror string) error {

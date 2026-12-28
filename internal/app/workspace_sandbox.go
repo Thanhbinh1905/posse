@@ -254,6 +254,10 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 	rows := make([]store.TaskRepo, 0, len(members))
 	for _, member := range members {
 		worktree := filepath.Join(path, member.Path)
+		var err error
+		if member.Greenhouse, err = openGreenhouseMember(ctx, db, project, member.Name); err != nil {
+			return path, err
+		}
 		base, err := addWorkspaceMember(ctx, home, project, task, member, worktree, localFallback...)
 		if err != nil {
 			return path, err
