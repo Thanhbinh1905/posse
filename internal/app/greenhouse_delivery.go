@@ -144,14 +144,14 @@ func requireRepositorySetting(ctx context.Context, db *store.DB, home string, pr
 		}
 		return nil
 	}
-	if err := syncWorkspaceMembers(ctx, db, project); err != nil {
-		return err
-	}
 	cfg, err := config.LoadReadOnly(home, project.Name)
 	if err != nil {
 		return configError(err)
 	}
 	if isMember {
+		if err := discoverWorkspaceMembers(ctx, db, project, member); err != nil {
+			return err
+		}
 		target, err := projectTarget(ctx, db, project, member)
 		if err != nil || field != "delivery" {
 			return err
