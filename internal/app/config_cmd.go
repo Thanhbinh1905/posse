@@ -99,7 +99,7 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 		}
 	}
 	key := parsed.Positionals[0]
-	if _, isMember := deliveryMember(key); strings.Trim(parsed.Positionals[1], `"'`) == "greenhouse" && (key == "delivery" || isMember) {
+	if _, field, isMember := repositorySetting(key); strings.Trim(parsed.Positionals[1], `"'`) == "greenhouse" && (key == "delivery" || isMember && field == "delivery") {
 		if err := requireGreenhouseInstalled(home); err != nil {
 			return err
 		}
@@ -113,8 +113,8 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 		return configError(err)
 	}
 	if err := s.writeConfig(ctx.Context, db, home, projectName, updated, func() error {
-		if delivery, ok := value.(string); ok && projectName != "" {
-			if err := requireDeliverySetting(ctx.Context, db, home, project, key, delivery); err != nil {
+		if projectName != "" {
+			if err := requireRepositorySetting(ctx.Context, db, home, project, key, value); err != nil {
 				return err
 			}
 		}

@@ -42,8 +42,7 @@ func Postures(f Facts, now time.Time) []string {
 	if f.UsageLimit {
 		postures = append(postures, UsageLimited)
 	}
-	waiting := f.Turn == "turn_start" || f.Turn == "turn_end" && f.Background
-	if f.Active && !f.Reported && waiting && !f.Pending && f.StallAfter > 0 &&
+	if f.Active && !f.Reported && f.Turn == "turn_start" && !f.Pending && f.StallAfter > 0 &&
 		now.Sub(latest(f.LastAt, f.WorktreeChangedAt)) > f.StallAfter {
 		postures = append(postures, Stalled)
 	}

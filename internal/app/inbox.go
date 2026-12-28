@@ -61,7 +61,6 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 		return err
 	}
 	if hook {
-		// Every turn end starts a hook. Only the one that gets the lock waits.
 		lock, err := acquireFileLockWithin(ctx.Context, filepath.Join(home, "projects", project.Name, "inbox-hook.lock"), 0)
 		if errors.Is(err, store.ErrBusy) {
 			return nil
@@ -161,6 +160,9 @@ func (s *Service) wakeLead(ctx context.Context, db *store.DB, project store.Proj
 	}
 	if idle, err := db.LeadIdle(ctx, project.ID); err != nil || !idle {
 		return err
+	}
+	if s.leadPaneIsShell(ctx, project.LeadPaneID) {
+		return nil
 	}
 	if err := s.safePrompt(ctx, project.LeadPaneID, fmt.Sprintf("[posse] %d items: run posse inbox", count)); err != nil {
 		if cli.Is(err, "pane_focused") {

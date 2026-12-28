@@ -51,7 +51,7 @@ Postures are computed on read by one pure function, `task.Postures(facts, now)`,
 | `dependency_closed` | `state = queued` and the `after:` Task is `closed` with a reason other than `merged` |
 | `waiting_for_user` | an unanswered Decision exists for the Task, or the last harness event is `approval_wait` with no later `turn_start`, `turn_end` or `exit` |
 | `usage_limited` | the last harness event is `usage_limit` with no later `turn_start` |
-| `stalled` | `state = active`, `T` is a `turn_start` or a turn end with a running background job, no `pending` action, and `now - max(T.at, latest event at, W) > stall_after` (default 20 min) |
+| `stalled` | `state = active`, `T` is a `turn_start`, no `pending` action, and `now - max(T.at, latest event at, W) > stall_after` (default 20 min). A turn end with a running background job does not stall. |
 | `idle_without_report` | `state = active`, `T` is a turn end without a running background job, no `done`, `ask`, `fail` or `paused` since `max(L, M.delivered_at)`, and `now - T.at > idle_after` (default 3 min) |
 | `exited` | a `pane_exit` event after `L` that no action claims (section 4) and no later launch |
 | `done` | a current done exists (section 2) |
@@ -267,7 +267,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 
 | Lead harness | Wake |
 |---|---|
-| Claude Code | A `Stop` hook with `asyncRewake` runs `posse inbox --hook`, one per Project. It exits 2 with the batch, and Claude Code wakes the Lead with that text. |
+| Claude Code | `SessionStart` and `Stop` hooks with `asyncRewake` run `posse inbox --hook`. One waiter per Project exits 2 with the batch, and Claude Code wakes the Lead without typing into its pane. |
 | Codex | The daemon claims the rows and runs `codex queue --thread <session> --message <batch>`. If that fails, it releases the rows and types the prompt that other Leads get for unclaimed rows. |
 | Pi | The Lead extension runs a `posse inbox --wait` child and forwards its output verbatim with `pi.sendMessage(..., {triggerTurn: true, deliverAs: "followUp"})`. |
 | OpenCode | The Lead plugin runs `posse inbox --wait` on `session.idle` and forwards the output with `session.prompt`. |

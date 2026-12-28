@@ -88,12 +88,14 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		if _, err := gitOutput(ctx, mirror, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
 			return "", err
 		}
-		for _, key := range []string{"user.name", "user.email", "user.signingkey", "commit.gpgsign"} {
-			if value, err := gitOutput(ctx, repo.Root, "config", "--local", "--get", key); err == nil {
-				if _, err := gitOutput(ctx, mirror, "config", key, value); err != nil {
-					return "", err
-				}
+	}
+	for _, key := range []string{"user.name", "user.email", "user.signingkey", "commit.gpgsign"} {
+		if value, err := gitOutput(ctx, repo.Root, "config", "--get", key); err == nil {
+			if _, err := gitOutput(ctx, mirror, "config", "--replace-all", key, value); err != nil {
+				return "", err
 			}
+		} else {
+			_, _ = gitOutput(ctx, mirror, "config", "--unset-all", key)
 		}
 	}
 	for _, branch := range []string{project.DefaultBranch, target} {

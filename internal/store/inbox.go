@@ -137,16 +137,15 @@ func markInboxSeen(ctx context.Context, db noticeExecer, projectID, eventID, at 
 	return err
 }
 
-// LeadIdle reports whether the Lead's last turn boundary is a turn end. A
-// Lead without recorded boundaries counts as idle.
+// LeadIdle treats a session boundary as ending any preceding turn.
 func (db *DB) LeadIdle(ctx context.Context, projectID int64) (bool, error) {
-	var kind string
-	err := db.QueryRowContext(ctx, `SELECT kind FROM events WHERE project_id=? AND task_id IS NULL
-		AND (kind='turn_end' OR kind IN `+turnRunningSQL+`) ORDER BY id DESC LIMIT 1`, projectID).Scan(&kind)
+	var running bool
+	err := db.QueryRowContext(ctx, `SELECT kind IN `+turnRunningSQL+` FROM events WHERE project_id=? AND task_id IS NULL
+		AND (kind IN ('turn_end','session_start','exit','pane_exit') OR kind IN `+turnRunningSQL+`) ORDER BY id DESC LIMIT 1`, projectID).Scan(&running)
 	if IsNotFound(err) {
 		return true, nil
 	}
-	return kind == "turn_end", err
+	return !running, err
 }
 
 func (db *DB) LeadSession(ctx context.Context, projectID int64, source string) (string, error) {
