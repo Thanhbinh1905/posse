@@ -19,7 +19,7 @@ import (
 type repositoryForge struct{ Kind, Host, Path, Root string }
 
 func forgeForRepository(ctx context.Context, root string, cfg config.Config, member string) (repositoryForge, error) {
-	remote, err := gitOutput(ctx, root, "config", "--get", "remote.origin.url")
+	remote, err := originURL(ctx, root)
 	if err != nil {
 		return repositoryForge{}, err
 	}
@@ -35,6 +35,16 @@ func forgeForRepository(ctx context.Context, root string, cfg config.Config, mem
 	}
 	forge.Kind = mode
 	return forge, nil
+}
+
+// originURL expands an insteadOf alias, but keeps a public forge URL that git rewrites to a mirror.
+func originURL(ctx context.Context, root string) (string, error) {
+	public := func(host string) bool { return repositoryForgeMode(config.Config{}, "", host) != "auto" }
+	remote, err := gitOutput(ctx, root, "config", "--get", "remote.origin.url")
+	if host, _, _ := remoteRepository(remote); !public(host) && public(originHost(ctx, root)) {
+		return gitOutput(ctx, root, "remote", "get-url", "origin")
+	}
+	return remote, err
 }
 
 func forgeLoginFix(forge repositoryForge) string {
