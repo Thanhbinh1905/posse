@@ -93,7 +93,7 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 			if _, err := gitOutput(ctx, mirror, "remote", "set-url", "origin", origin); err != nil {
 				return "", err
 			}
-			if _, err := gitFetch(ctx, mirror, repo.Root, "+refs/remotes/origin/*:refs/remotes/origin/*"); err != nil {
+			if _, err := gitFetch(ctx, mirror, repo.Root, "+refs/remotes/origin/*:refs/remotes/origin/*", "+refs/remotes/origin/*:refs/heads/*", "^refs/remotes/origin/HEAD"); err != nil {
 				return "", err
 			}
 		}

@@ -404,6 +404,11 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 		}
 		if localRefFallback != "" {
 			submoduleWarnings = append(submoduleWarnings, localRefFallback)
+			if !report {
+				if err := db.CreateNoticeOnce(ctx.Context, store.Notice{ProjectID: project.ID, TaskID: taskID, Kind: "local_refs", Summary: task.Title + ": " + localRefFallback, DataJSON: `{}`, CreatedAt: currentTime()}, "local_refs"); err != nil {
+					return err
+				}
+			}
 		}
 		for _, member := range members {
 			missing, err := missingSubmodules(ctx.Context, filepath.Join(task.WorktreePath, member.Path), false)
