@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/config"
@@ -8,7 +9,13 @@ import (
 	"github.com/thanhbinh1905/posse/internal/store"
 )
 
+const claudeHookEnv = "POSSE_CLAUDE_HOOK"
+
 func renderLeadInstructions(home string, project store.Project, cfg config.Config, kind string) (string, error) {
+	return renderLeadInstructionsForSession(home, project, cfg, kind, os.Getenv(claudeHookEnv) == "1")
+}
+
+func renderLeadInstructionsForSession(home string, project store.Project, cfg config.Config, kind string, claudeHook bool) (string, error) {
 	preferences, err := preferenceSources(home, project, "lead")
 	if err != nil {
 		return "", err
@@ -20,7 +27,7 @@ func renderLeadInstructions(home string, project store.Project, cfg config.Confi
 		}
 	}
 	delivery := noticeDelivery(cfg.Kinds[kind])
-	if kind == "claude" && delivery == config.NoticeDeliveryWatch {
+	if kind == "claude" && delivery == config.NoticeDeliveryWatch && claudeHook {
 		delivery = "claude-hook"
 	}
 	text := posseproject.LeadInstructions(posseproject.Lead{
