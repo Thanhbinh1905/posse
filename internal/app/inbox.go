@@ -58,6 +58,11 @@ func (s *Service) inbox(ctx *axi.Context, args []string) error {
 		return err
 	}
 	if err := s.requireLead(ctx.Context, db, project); err != nil {
+		// A new agent's SessionStart hook runs before it becomes the Lead; its
+		// Stop hook starts the waiter again.
+		if hook && cli.Is(err, "lead_only") {
+			return nil
+		}
 		return err
 	}
 	if hook {
