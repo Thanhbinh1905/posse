@@ -276,9 +276,30 @@ func (s *Service) deliverClaimedMessage(ctx context.Context, db *store.DB, task 
 	if err != nil || !claimed {
 		return false, "", err
 	}
+	// Checked after the claim: a relaunch records itself and then waits for
+	// claims, so one of the two always sees the other.
+	if relaunching, err := relaunchInProgress(ctx, db, task.ID); err != nil || relaunching {
+		return false, "agent_not_ready", errors.Join(err, db.RollbackMessageClaim(ctx, message.ID, token))
+	}
 	claimCtx, stopClaim := keepMessageDeliveryClaimsAlive(ctx, db, task.ID, message.ID, token)
 	delivered, reason, submitErr := s.submitClaimedMessage(claimCtx, db, task, message, paneID, cfg, token, allowFocused)
 	return delivered, reason, errors.Join(submitErr, stopClaim())
+}
+
+// waitMessageDeliveries lets the deliveries in flight finish, because stopping
+// their Worker would leave them uncertain.
+func waitMessageDeliveries(ctx context.Context, db *store.DB, taskID int64) error {
+	for {
+		inFlight, err := db.DeliveryInFlight(ctx, taskID, currentTime()-deliveryClaimTimeout.Milliseconds())
+		if err != nil || !inFlight {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task store.Task, message store.Message, paneID string, cfg config.Config, token string, allowFocused bool) (bool, string, error) {
