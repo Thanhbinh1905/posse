@@ -54,7 +54,8 @@ func (s *Service) syncTaskRepositories(ctx context.Context, db *store.DB, projec
 	return err
 }
 
-func ensureRepositoryMirror(ctx context.Context, home string, project store.Project, repo repoTarget, target string) (string, error) {
+func ensureRepositoryMirror(ctx context.Context, home string, project store.Project, repo repoTarget, target string, localOnlyOption ...bool) (string, error) {
+	localOnly := len(localOnlyOption) > 0 && localOnlyOption[0]
 	cfg, err := config.Load(home, project.Name)
 	if err != nil {
 		return "", err
@@ -82,7 +83,14 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		if err != nil {
 			origin = repo.Root
 		}
-		if _, err := gitOutput(ctx, repo.Root, "clone", "--bare", "--no-hardlinks", origin, mirror); err != nil {
+		args := []string{"clone", "--bare", "--no-hardlinks", origin, mirror}
+		if localOnly {
+			args = []string{"init", "--bare", "--initial-branch=" + repo.DefaultBranch, mirror}
+		}
+		if _, err := gitOutput(ctx, repo.Root, args...); err != nil {
+			return "", err
+		}
+		if _, err := gitOutput(ctx, mirror, "config", "remote.origin.url", origin); err != nil {
 			return "", err
 		}
 		if _, err := gitOutput(ctx, mirror, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
@@ -116,10 +124,11 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 			return "", err
 		}
 	}
-	if _, err := gitFetch(ctx, mirror, "origin"); err != nil {
-		return "", err
+	if localOnly {
+		return mirror, nil
 	}
-	return mirror, nil
+	_, err = gitFetch(ctx, mirror, "origin")
+	return mirror, err
 }
 
 func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string, db *store.DB) error {

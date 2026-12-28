@@ -272,7 +272,7 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 			_ = admissionLock.Close()
 		}
 	}()
-	sequence, taken, err := nextTaskSequence(ctx.Context, db, project, home, members)
+	sequence, taken, err := nextTaskSequence(ctx.Context, db, project, home, members, brief.Type == "research")
 	if err != nil {
 		return err
 	}
@@ -808,7 +808,7 @@ func branchTaken(branch, location string) error {
 
 // Check the repository or selected workspace Members before inserting the Task.
 // A later checkout -b still guards races; unrelated Members cannot block admission.
-func taskBranchAvailableForBranch(ctx context.Context, db *store.DB, project store.Project, branch string, selected []taskMember) error {
+func taskBranchAvailableForBranch(ctx context.Context, db *store.DB, project store.Project, branch string, selected []taskMember, localOnly ...bool) error {
 	targets := []repoTarget{{Name: project.Name, Root: project.Root}}
 	if project.HasMembers() {
 		targets = make([]repoTarget, 0, len(selected))
@@ -816,10 +816,10 @@ func taskBranchAvailableForBranch(ctx context.Context, db *store.DB, project sto
 			targets = append(targets, member.repoTarget)
 		}
 	}
-	return taskBranchAvailableForRef(ctx, db, project, branch, targets)
+	return taskBranchAvailableForRef(ctx, db, project, branch, targets, localOnly...)
 }
 
-func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.Project, branch string, targets []repoTarget) error {
+func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.Project, branch string, targets []repoTarget, localOnly ...bool) error {
 	used, err := db.TaskBranchExists(ctx, project.ID, branch)
 	if err != nil {
 		return err
@@ -841,6 +841,9 @@ func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.
 				return branchTaken(branch, "in repository "+repository+" at ref "+found)
 			}
 		}
+		if len(localOnly) > 0 && localOnly[0] {
+			continue
+		}
 		if _, err := gitOutput(ctx, target.Root, "remote", "get-url", "origin"); err == nil {
 			remoteRef := "refs/heads/" + branch
 			found, err := gitOutput(ctx, target.Root, "ls-remote", "--heads", "origin", remoteRef)
@@ -857,13 +860,13 @@ func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.
 
 // nextTaskSequence passes over numbers whose Task branch is taken and lists them
 // for admission. A leftover branch is neither reused nor deleted.
-func nextTaskSequence(ctx context.Context, db *store.DB, project store.Project, home string, members []taskMember) (int, []int, error) {
+func nextTaskSequence(ctx context.Context, db *store.DB, project store.Project, home string, members []taskMember, localOnly bool) (int, []int, error) {
 	sequence, err := db.NextTaskSequence(ctx, project.ID)
 	var taken []int
 	for ; err == nil; sequence++ {
 		var busy bool
 		if busy, err = taskSequenceOccupied(project, home, nil)(sequence); err == nil && !busy {
-			if err = taskBranchAvailableForBranch(ctx, db, project, store.TaskBranchName(sequence), members); err == nil {
+			if err = taskBranchAvailableForBranch(ctx, db, project, store.TaskBranchName(sequence), members, localOnly); err == nil {
 				return sequence, taken, nil
 			}
 			if cli.Is(err, "sandbox_exists") {

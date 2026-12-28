@@ -268,11 +268,12 @@ func (s *Service) admitQueuedTask(ctx context.Context, db *store.DB, home string
 		return false, err
 	}
 	branch := store.TaskBranchName(queued.Seq)
-	checkBranch := s.checkQueuedBranch
-	if checkBranch == nil {
-		checkBranch = taskBranchAvailableForBranch
+	if s.checkQueuedBranch != nil {
+		err = s.checkQueuedBranch(ctx, db, project, branch, members)
+	} else {
+		err = taskBranchAvailableForBranch(ctx, db, project, branch, members, queued.Type == "research")
 	}
-	if err := checkBranch(ctx, db, project, branch, members); err != nil {
+	if err != nil {
 		if errors.Is(err, store.ErrTaskBranchExists) || cli.Is(err, "sandbox_exists") {
 			return false, db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: queued.ID, Kind: "task_stuck", Summary: err.Error() + "; rename that branch to keep its work and let the Task start", DataJSON: `{"posture":"branch_conflict"}`, CreatedAt: currentTime()}, "branch_conflict")
 		}

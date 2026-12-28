@@ -396,7 +396,7 @@ func validateWorkspaceRootChanges(home string, project store.Project, task store
 func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string) (string, error) {
 	view := project
 	view.Root, view.DefaultBranch = member.Root, member.DefaultBranch
-	mirror, err := ensureRepositoryMirror(ctx, home, view, member.repoTarget, member.TargetBranch)
+	mirror, err := ensureRepositoryMirror(ctx, home, view, member.repoTarget, member.TargetBranch, task.Type == "research")
 	if err != nil {
 		return "", err
 	}
@@ -406,11 +406,16 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 		_, err = gitOutput(ctx, mirror, "worktree", "add", "--orphan", "-b", task.Branch, path)
 		return member.BaseRef, err
 	}
-	base, err := taskCheckoutBase(ctx, member.Root, task, member.Name, member.BaseRef)
+	var base string
+	if task.Type == "research" {
+		base, err = defaultBranchBase(ctx, view)
+	} else {
+		base, err = taskCheckoutBase(ctx, member.Root, task, member.Name, member.BaseRef)
+	}
 	if err != nil {
 		return "", err
 	}
-	if project.Kind == store.ProjectKindRepo || strings.HasPrefix(base, "refs/heads/") {
+	if task.Type == "research" || project.Kind == store.ProjectKindRepo || strings.HasPrefix(base, "refs/heads/") {
 		base, err = gitOutput(ctx, member.Root, "rev-parse", "--verify", base+"^{commit}")
 		if err != nil {
 			return "", err
