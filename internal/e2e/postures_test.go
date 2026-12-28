@@ -198,7 +198,7 @@ func TestPostureNotices(t *testing.T) {
 	notices := []struct {
 		task contractTask
 		kind string
-	}{{stalled, "task_stuck"}, {idle, "task_stuck"}, {piError, "task_stuck"}, {piRecovered, "task_stuck"}, {approval, "task_approval_wait"}, {claudeLimit, "task_quota"}, {exited, "task_exited"}, {background, "task_stuck"}, {hung, "task_stuck"}}
+	}{{stalled, "task_stuck"}, {idle, "task_stuck"}, {piError, "task_stuck"}, {piRecovered, "task_stuck"}, {approval, "task_approval_wait"}, {claudeLimit, "task_quota"}, {exited, "task_exited"}, {hung, "task_stuck"}}
 	for _, want := range notices {
 		if !waitForWatchPasses(t, f.binary, f.repo, f.leadEnv, 20, func() bool { return count(want.task, want.kind) >= 1 }) {
 			t.Fatalf("%s: no %s Notice", want.task.ID, want.kind)
@@ -212,14 +212,14 @@ func TestPostureNotices(t *testing.T) {
 			t.Errorf("%s: %d %s Notices, want 1", want.task.ID, got, want.kind)
 		}
 	}
-	for _, task := range []contractTask{claudeLimit, exited, approval} {
+	for _, task := range []contractTask{claudeLimit, exited, approval, background} {
 		if got := count(task, "task_stuck"); got != 0 {
 			t.Errorf("%s: %d task_stuck Notices, want 0", task.ID, got)
 		}
 	}
 	var posture string
-	if err := db.QueryRow(`SELECT group_concat(json_extract(n.data_json,'$.posture')||' '||t.agent_status ORDER BY t.seq) FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq IN (1,7) AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled working,stalled idle" {
-		t.Errorf("t1,t7: task_stuck posture and status %q (%v)", posture, err)
+	if err := db.QueryRow(`SELECT group_concat(json_extract(n.data_json,'$.posture')||' '||t.agent_status ORDER BY t.seq) FROM inbox n JOIN tasks t ON t.id=n.task_id WHERE t.seq=1 AND n.kind='task_stuck'`).Scan(&posture); err != nil || posture != "stalled working" {
+		t.Errorf("stalled task posture and status %q (%v)", posture, err)
 	}
 	var hangs string
 	if err := db.QueryRow(`SELECT summary FROM inbox WHERE task_id=(SELECT id FROM tasks WHERE seq=9) AND kind='task_stuck'`).Scan(&hangs); err != nil || !strings.HasPrefix(hangs, "t9: `posse publish` has been running for 1m") {
