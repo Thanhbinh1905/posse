@@ -130,13 +130,9 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		if err := removeMirrorPushHook(mirror); err != nil {
 			return "", err
 		}
-	} else {
-		if err := os.MkdirAll(filepath.Join(mirror, "hooks"), 0700); err != nil {
-			return "", err
-		}
-		if err := atomicfile.Write(filepath.Join(mirror, "hooks", "pre-push"), []byte(mirrorPushHook), 0700); err != nil {
-			return "", err
-		}
+	}
+	if err := prepareMirrorPushHook(ctx, mirror); err != nil {
+		return "", err
 	}
 	if !localOnly {
 		_, err = gitFetch(ctx, mirror, "origin")
@@ -144,7 +140,49 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 	return mirror, err
 }
 
-func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string, db *store.DB) error {
+// Greenhouse refuses any executable hook it can see, so the push hook lives
+// outside the mirror's shared hooks and each protected worktree points at it.
+func prepareMirrorPushHook(ctx context.Context, mirror string) error {
+	hooks := filepath.Join(mirror, "posse-hooks")
+	if err := os.MkdirAll(hooks, 0700); err != nil {
+		return err
+	}
+	// Read-only, so a hook installer cannot write over the refusal.
+	for name, content := range map[string]string{"pre-push": guardedPushHook, "forward": "#!/bin/sh\n" + forwardHook} {
+		if err := atomicfile.Write(filepath.Join(hooks, name), []byte(content), 0500); err != nil {
+			return err
+		}
+	}
+	for _, name := range strings.Fields("pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge post-rewrite applypatch-msg pre-applypatch post-applypatch pre-auto-gc post-index-change sendemail-validate") {
+		if err := os.Symlink("forward", filepath.Join(hooks, name)); err != nil && !os.IsExist(err) {
+			return err
+		}
+	}
+	if enabled, _ := gitOutput(ctx, mirror, "config", "--get", "extensions.worktreeConfig"); enabled == "true" {
+		return nil
+	}
+	// With worktreeConfig on, a shared core.bare would make every worktree bare.
+	for _, args := range [][]string{{"--file", filepath.Join(mirror, "config.worktree"), "core.bare", "true"}, {"core.bare", "false"}, {"extensions.worktreeConfig", "true"}} {
+		if _, err := gitOutput(ctx, mirror, append([]string{"config"}, args...)...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refuseTargetPushes covers a push from the worktree or from the mirror itself.
+// `git worktree add` copies the mirror's setting, so a Greenhouse worktree unsets it.
+func refuseTargetPushes(ctx context.Context, mirror, worktree string) error {
+	hooks := filepath.Join(mirror, "posse-hooks")
+	if _, err := gitOutput(ctx, mirror, "config", "--file", filepath.Join(mirror, "config.worktree"), "core.hooksPath", hooks); err != nil {
+		return err
+	}
+	_, err := gitOutput(ctx, worktree, "config", "--worktree", "core.hooksPath", hooks)
+	return err
+}
+
+// migrateMirrorPushHooks moves mirrors off the shared push hook of older builds.
+func (s *Service) migrateMirrorPushHooks(ctx context.Context, home string, db *store.DB) error {
 	projects, err := db.Projects(ctx)
 	if err != nil {
 		return err
@@ -159,18 +197,18 @@ func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string,
 }
 
 func migrateProjectMirrorHooks(ctx context.Context, home string, db *store.DB, project store.Project) error {
-	cfg, err := config.Load(home, project.Name)
-	if err != nil || project.IsDirectory() {
-		return err
+	if project.IsDirectory() {
+		return nil
 	}
 	targets, err := projectTargets(ctx, db, project)
 	if err != nil {
 		return err
 	}
+	tasks, err := db.OpenTasks(ctx, project.ID)
+	if err != nil {
+		return err
+	}
 	for _, target := range targets {
-		if mirrorDelivery(ctx, project, cfg, target) != "greenhouse" {
-			continue
-		}
 		mirror := filepath.Join(home, "mirrors", project.Name, target.Name+".git")
 		if _, err := os.Stat(filepath.Join(mirror, "HEAD")); os.IsNotExist(err) {
 			continue
@@ -179,9 +217,41 @@ func migrateProjectMirrorHooks(ctx context.Context, home string, db *store.DB, p
 		if err != nil {
 			return err
 		}
-		if err := errors.Join(removeMirrorPushHook(mirror), lock.Close()); err != nil {
+		if err := errors.Join(migrateMirrorHook(ctx, db, mirror, target.Name, tasks), lock.Close()); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// The shared hook goes last, so a failed migration leaves pushes refused.
+func migrateMirrorHook(ctx context.Context, db *store.DB, mirror, member string, tasks []store.Task) error {
+	if err := prepareMirrorPushHook(ctx, mirror); err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		repos, err := db.TaskRepos(ctx, task.ID)
+		if err != nil {
+			return err
+		}
+		for _, repo := range repos {
+			if repo.Repo != member || task.Type == "change" && repo.MergeMode == "greenhouse" {
+				continue
+			}
+			// A Sandbox that is gone, or not this mirror's, is not Posse's to configure.
+			common, err := gitOutput(ctx, repo.WorktreePath, "rev-parse", "--path-format=absolute", "--git-common-dir")
+			if err != nil || resolvedPath(common) != resolvedPath(mirror) {
+				continue
+			}
+			if err := refuseTargetPushes(ctx, mirror, repo.WorktreePath); err != nil {
+				return err
+			}
+		}
+	}
+	// Another pre-push here is the repository's own, which posse-hooks forwards to.
+	legacy := filepath.Join(mirror, "hooks", "pre-push")
+	if content, _ := os.ReadFile(legacy); string(content) == mirrorPushHook {
+		return os.Remove(legacy)
 	}
 	return nil
 }
@@ -200,6 +270,22 @@ func removeMirrorPushHook(mirror string) error {
 	}
 	return os.Remove(path)
 }
+
+// Posse's core.hooksPath hides the repository's own hooks, so each one forwards to them.
+const forwardHook = `common=$(git rev-parse --path-format=absolute --git-common-dir)
+dir=$(git config --file "$common/config" --path core.hooksPath || git config --global --path core.hooksPath || echo "$common/hooks")
+[ ! -x "$dir/${0##*/}" ] || exec "$dir/${0##*/}" "$@"
+`
+
+// The refusal runs first, then the repository's pre-push gets the same stdin.
+const guardedPushHook = `#!/bin/sh
+input=$(cat)
+feed() { [ -z "$input" ] || printf '%s\n' "$input"; }
+feed | (
+` + mirrorPushHook + `) || exit 1
+feed | (
+` + forwardHook + `)
+`
 
 const mirrorPushHook = `#!/bin/sh
 while read -r local_ref local_sha remote_ref remote_sha; do

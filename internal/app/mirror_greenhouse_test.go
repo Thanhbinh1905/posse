@@ -16,14 +16,14 @@ func TestGreenhouseMigrationRemovesPosseMirrorHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	hook := filepath.Join(mirror, "hooks", "pre-push")
-	if info, err := os.Stat(hook); err != nil || info.Mode().Perm()&0111 == 0 {
-		t.Fatalf("fixture mirror does not have an executable pre-push hook: %v", err)
+	if err := os.WriteFile(hook, []byte(mirrorPushHook), 0o700); err != nil {
+		t.Fatalf("write the shared hook an older build left: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(fixture.home, "config.toml"), []byte("delivery = \"greenhouse\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db := openStore(t, fixture.home)
-	if err := fixture.service.migrateGreenhouseMirrorHooks(ctx, fixture.home, db); err != nil {
+	if err := fixture.service.migrateMirrorPushHooks(ctx, fixture.home, db); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(hook); !os.IsNotExist(err) {
