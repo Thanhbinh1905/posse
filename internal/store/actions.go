@@ -262,10 +262,6 @@ func ProcessIdentityForPID(pid int) (string, string, error) {
 	if pid < 1 {
 		return "", "", fmt.Errorf("process id must be positive")
 	}
-	bootData, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	if err != nil {
-		return "", "", err
-	}
 	statData, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
 	if err != nil {
 		return "", "", err
@@ -278,7 +274,13 @@ func ProcessIdentityForPID(pid int) (string, string, error) {
 	if len(fields) <= 19 {
 		return "", "", fmt.Errorf("process stat for %d has no start time", pid)
 	}
-	return strings.TrimSpace(string(bootData)), fields[19], nil
+	return BootID(), fields[19], nil
+}
+
+// BootID identifies this start of the machine, or is empty without /proc.
+func BootID() string {
+	data, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	return strings.TrimSpace(string(data))
 }
 
 func (db *DB) FinishAction(ctx context.Context, intentID int64, processID int) error {

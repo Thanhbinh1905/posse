@@ -52,6 +52,13 @@ func (s *Service) RunEvent(input io.Reader, args []string) int {
 		return 0
 	}
 	defer db.Close()
+	if source == "herdr" && name == "startup" {
+		if err := s.startDaemonForHerdr(context.Background(), db); err != nil {
+			fmt.Fprintln(os.Stderr, "The Posse daemon did not start: "+err.Error())
+			return 1
+		}
+		return 0
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	project, task := os.Getenv("POSSE_PROJECT"), os.Getenv("POSSE_TASK")

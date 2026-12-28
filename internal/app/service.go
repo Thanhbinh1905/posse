@@ -335,17 +335,8 @@ func (s *Service) projectByName(ctx context.Context, db *store.DB, name string) 
 	return project, err
 }
 
-func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project store.Project, cfg config.Config, userStart bool) (runtime.RunResult, error) {
+func (s *Service) reconcileProject(ctx context.Context, db *store.DB, project store.Project, cfg config.Config) (runtime.RunResult, error) {
 	result, err := runtime.Run(ctx, db, s.Herdr, project.ID, time.Now())
-	if userStart && store.IsOnlyBusy(err) {
-		observeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		err = retryBusy(observeCtx, 25, commandContentionDelay, func() error {
-			var runErr error
-			result, runErr = runtime.Run(observeCtx, db, s.Herdr, project.ID, time.Now())
-			return runErr
-		})
-		cancel()
-	}
 	if err == nil {
 		err = observeLeadAgent(ctx, db, project, result.Snapshot)
 	}
@@ -515,7 +506,7 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 			var result runtime.RunResult
 			var runErr error
 			if options.allowRecovery {
-				result, runErr = s.reconcileProject(ctx, db, project, cfg, false)
+				result, runErr = s.reconcileProject(ctx, db, project, cfg)
 			} else {
 				result, runErr = runtime.Run(ctx, db, s.Herdr, project.ID, time.Now())
 				if runErr == nil {
@@ -536,6 +527,9 @@ func (s *Service) prepareProjectWithOptions(ctx context.Context, db *store.DB, p
 				herdrReady = true
 				count, failures := 0, make([]error, 1)
 				if options.watchObservation {
+					if err := s.recoverWorkers(ctx, db, home, project, cfg, result.Snapshot); err != nil {
+						return cfg, herdrError(err)
+					}
 					count, failures[0] = s.refillQueuedTasks(ctx, db, project, cfg, true)
 					skipped = failures[0]
 					if options.admitted != nil {
