@@ -1228,14 +1228,14 @@ func workspaceProtocol(project store.Project, members []taskMember, rootContext 
 		return ""
 	}
 	var text strings.Builder
-	text.WriteString("\n\n## Workspace\n\n")
+	text.WriteString("\n\n## Workspace\n\n\"Read anything\" excludes Member repositories at the live Project path: never access them there. To read the code or history of a Member not checked out in this Sandbox, run `posse signal ask` naming it; the Lead must start a Task whose Brief lists it in `repos:`.\n\n")
 	switch rootContext {
 	case "read-only":
-		text.WriteString("This Sandbox contains only the selected Member repositories listed below. Do not access other Member repositories through the live Project path. The shared-root context was explicitly selected as a bounded, read-only copy. Do not modify it; changes are rejected at completion.\n")
+		text.WriteString("This Sandbox contains only the selected Member repositories listed below. The shared-root context was explicitly selected as a bounded, read-only copy. Do not modify it; changes are rejected at completion.\n")
 	case "none":
-		text.WriteString("This Sandbox contains only the selected Member repositories listed below. Do not access other Member repositories through the live Project path. Shared-root files are not selected and are not copied into this Sandbox.\n")
+		text.WriteString("This Sandbox contains only the selected Member repositories listed below. Shared-root files are not selected and are not copied into this Sandbox.\n")
 	default:
-		text.WriteString("This is a legacy workspace Sandbox. It may contain unselected Member worktrees; do not modify those or access Members through the live Project path. It has a writable copy of shared-root files.\n")
+		text.WriteString("This is a legacy workspace Sandbox. It may contain unselected Member worktrees; do not modify those. It has a writable copy of shared-root files.\n")
 	}
 	if len(members) == 0 {
 		text.WriteString("\nNo Member repository is checked out for this Task. It cannot edit any Member.\n")
