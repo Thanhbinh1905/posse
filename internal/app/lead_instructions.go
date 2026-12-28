@@ -17,11 +17,15 @@ func renderLeadInstructions(home string, project store.Project, cfg config.Confi
 	claudeHook := os.Getenv(claudeHookEnv)
 	if claudeHook == "" {
 		claudeHook = "0"
-		if claudeWakeHookInstalled(home, project) {
+		if claudeLeadSession(home, project) && claudeWakeHookInstalled(home, project) {
 			claudeHook = "1"
 		}
 	}
 	return renderLeadInstructionsForSession(home, project, cfg, kind, claudeHook == "1")
+}
+
+func claudeLeadSession(home string, project store.Project) bool {
+	return os.Getenv("POSSE_HOME") == home && os.Getenv("POSSE_PROJECT") == project.Name && os.Getenv("POSSE_TASK") == ""
 }
 
 func claudeWakeHookInstalled(home string, project store.Project) bool {
