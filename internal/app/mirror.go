@@ -153,7 +153,7 @@ func prepareMirrorPushHook(ctx context.Context, mirror string) error {
 			return err
 		}
 	}
-	for _, name := range strings.Fields("pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge post-rewrite applypatch-msg pre-applypatch post-applypatch pre-auto-gc") {
+	for _, name := range strings.Fields("pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge post-rewrite applypatch-msg pre-applypatch post-applypatch pre-auto-gc post-index-change sendemail-validate") {
 		if err := os.Symlink("forward", filepath.Join(hooks, name)); err != nil && !os.IsExist(err) {
 			return err
 		}
