@@ -154,7 +154,7 @@ func prepareMirrorPushHook(ctx context.Context, mirror string) error {
 		return nil
 	}
 	// With worktreeConfig on, a shared core.bare would make every worktree bare.
-	for _, args := range [][]string{{"--file", filepath.Join(mirror, "config.worktree"), "core.bare", "true"}, {"--unset-all", "core.bare"}, {"extensions.worktreeConfig", "true"}} {
+	for _, args := range [][]string{{"--file", filepath.Join(mirror, "config.worktree"), "core.bare", "true"}, {"core.bare", "false"}, {"extensions.worktreeConfig", "true"}} {
 		if _, err := gitOutput(ctx, mirror, append([]string{"config"}, args...)...); err != nil {
 			return err
 		}
