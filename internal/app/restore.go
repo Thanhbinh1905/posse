@@ -80,6 +80,22 @@ func (launch leadLaunch) withResume(kindName string, kind config.Kind, session s
 	return launch
 }
 
+// reportResumeCommands sets what Herdr types into a pane after a restart instead
+// of its own resume, which has no Posse hooks: the Lead reopens through Posse and
+// a Worker waits for recoverWorkers. Herdr before 0.9.2 ignores the command.
+func (s *Service) reportResumeCommands(ctx context.Context, project store.Project, snapshot herdr.Snapshot) {
+	for _, pane := range snapshot.Panes {
+		if !strings.HasPrefix(pane.Label, "posse:"+project.Name+":") || !hasLiveAgent(pane) {
+			continue
+		}
+		command := []string{"true"}
+		if pane.Label == leadPaneLabel(project.Name) {
+			command = []string{"posse", "up", "--reopened"}
+		}
+		_, _ = s.herdrCall(ctx, "pane.report_agent_session", map[string]any{"pane_id": pane.PaneID, "source": "posse", "agent": pane.Agent, "resume_argv": command})
+	}
+}
+
 const cleanStopFile = "daemon-stopped"
 
 func recoveryPath(home, project string) string {
