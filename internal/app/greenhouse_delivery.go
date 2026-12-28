@@ -74,7 +74,7 @@ func ensureGreenhouseDaemon(ctx context.Context, db *store.DB, home string, task
 // Greenhouse picks a command plan only after the Worker has finished. An answer
 // that lists no configuration proves nothing, so it admits the Task.
 func requireGreenhousePipeline(ctx context.Context, home, projectName string, target repoTarget) error {
-	origin, _ := gitOutput(ctx, target.Root, "config", "--get", "remote.origin.url")
+	origin, _ := originURL(ctx, target.Root)
 	host, path, originErr := remoteRepository(origin)
 	binary, binaryErr := greenhouseBinary(home)
 	_, repoPlanErr := os.Stat(filepath.Join(target.Root, ".greenhouse-pipeline.json"))
@@ -123,7 +123,7 @@ func requireGreenhouseMember(ctx context.Context, cfg config.Config, kind string
 	if host := originHost(ctx, target.Root); kind == store.ProjectKindRepo && (host == "local" || host == "github.com") {
 		return nil
 	}
-	remote, err := gitOutput(ctx, target.Root, "config", "--get", "remote.origin.url")
+	remote, err := originURL(ctx, target.Root)
 	if err != nil {
 		return cli.Fail("config_invalid", "member "+target.Name+" has no origin and can only Merge locally", "Add an origin or set repositories."+target.Name+".delivery to local")
 	}

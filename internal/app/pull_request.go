@@ -354,7 +354,7 @@ func validatePullRequestOrigin(ctx context.Context, root, value string) error {
 	if err != nil {
 		return cli.Fail("usage", "pull request URL is invalid: "+err.Error())
 	}
-	remote, err := gitOutput(ctx, root, "config", "--get", "remote.origin.url")
+	remote, err := originURL(ctx, root)
 	if err != nil {
 		return cli.Fail("git_failed", "could not read the Project origin URL: "+err.Error()).WithRetry(true)
 	}
