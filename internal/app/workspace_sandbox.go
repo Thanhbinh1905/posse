@@ -409,7 +409,9 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 		case err != nil:
 			return err
 		case task.Type == "change" && member.MergeMode == "greenhouse":
-			return setWorktreeHooks(ctx, path, filepath.Join(mirror, "hooks"))
+			// Absent when the mirror has no setting to copy.
+			_, _ = gitOutput(ctx, path, "config", "--worktree", "--unset-all", "core.hooksPath")
+			return nil
 		}
 		return refuseTargetPushes(ctx, mirror, path)
 	}

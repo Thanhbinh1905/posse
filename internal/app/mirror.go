@@ -147,8 +147,15 @@ func prepareMirrorPushHook(ctx context.Context, mirror string) error {
 	if err := os.MkdirAll(hooks, 0700); err != nil {
 		return err
 	}
-	if err := atomicfile.Write(filepath.Join(hooks, "pre-push"), []byte(mirrorPushHook), 0700); err != nil {
-		return err
+	for _, name := range strings.Fields("pre-push pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge post-rewrite applypatch-msg pre-applypatch post-applypatch pre-auto-gc") {
+		content := "#!/bin/sh\n" + forwardHook
+		if name == "pre-push" {
+			content = guardedPushHook
+		}
+		// Read-only, so a hook installer cannot write over the refusal.
+		if err := atomicfile.Write(filepath.Join(hooks, name), []byte(content), 0500); err != nil {
+			return err
+		}
 	}
 	if enabled, _ := gitOutput(ctx, mirror, "config", "--get", "extensions.worktreeConfig"); enabled == "true" {
 		return nil
@@ -163,16 +170,12 @@ func prepareMirrorPushHook(ctx context.Context, mirror string) error {
 }
 
 // refuseTargetPushes covers a push from the worktree or from the mirror itself.
-// `git worktree add` copies the mirror's setting, so a Greenhouse worktree overrides it.
+// `git worktree add` copies the mirror's setting, so a Greenhouse worktree unsets it.
 func refuseTargetPushes(ctx context.Context, mirror, worktree string) error {
 	hooks := filepath.Join(mirror, "posse-hooks")
 	if _, err := gitOutput(ctx, mirror, "config", "--file", filepath.Join(mirror, "config.worktree"), "core.hooksPath", hooks); err != nil {
 		return err
 	}
-	return setWorktreeHooks(ctx, worktree, hooks)
-}
-
-func setWorktreeHooks(ctx context.Context, worktree, hooks string) error {
 	_, err := gitOutput(ctx, worktree, "config", "--worktree", "core.hooksPath", hooks)
 	return err
 }
@@ -261,6 +264,22 @@ func removeMirrorPushHook(mirror string) error {
 	}
 	return os.Remove(path)
 }
+
+// Posse's core.hooksPath hides the repository's own hooks, so each one forwards to them.
+const forwardHook = `common=$(git rev-parse --path-format=absolute --git-common-dir)
+dir=$(git config --file "$common/config" --path core.hooksPath || git config --global --path core.hooksPath || echo "$common/hooks")
+[ ! -x "$dir/${0##*/}" ] || exec "$dir/${0##*/}" "$@"
+`
+
+// The refusal runs first, then the repository's pre-push gets the same stdin.
+const guardedPushHook = `#!/bin/sh
+input=$(cat)
+feed() { [ -z "$input" ] || printf '%s\n' "$input"; }
+feed | (
+` + mirrorPushHook + `) || exit 1
+feed | (
+` + forwardHook + `)
+`
 
 const mirrorPushHook = `#!/bin/sh
 while read -r local_ref local_sha remote_ref remote_sha; do
