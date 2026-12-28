@@ -89,6 +89,9 @@ func (s *Service) planTaskMembersWithChoice(ctx context.Context, db *store.DB, p
 	if err := validateBranchMapMembers("target", brief.TargetByRepo, requested); err != nil {
 		return nil, "", err
 	}
+	if err := discoverWorkspaceMembers(ctx, db, project, requested...); err != nil {
+		return nil, "", err
+	}
 	repos, err := db.ProjectRepos(ctx, project.ID)
 	if err != nil {
 		return nil, "", err

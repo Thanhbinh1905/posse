@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -111,7 +112,7 @@ func executionUnavailable(project store.Project) error {
 // scanWorkspace lists the direct child folders of root that are the top level of
 // their own Git repository. Hidden folders and linked worktrees are skipped: a
 // linked worktree is another checkout of a member, not a member of its own.
-func scanWorkspace(ctx context.Context, root string) ([]detectedRepo, error) {
+func scanWorkspace(ctx context.Context, root string, only ...string) ([]detectedRepo, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
@@ -120,6 +121,10 @@ func scanWorkspace(ctx context.Context, root string) ([]detectedRepo, error) {
 	names := map[string]string{}
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		name := projectName(entry.Name())
+		if len(only) > 0 && !slices.Contains(only, name) {
 			continue
 		}
 		path := filepath.Join(root, entry.Name())
@@ -135,7 +140,6 @@ func scanWorkspace(ctx context.Context, root string) ([]detectedRepo, error) {
 		if gitDirErr != nil || commonErr != nil || filepath.Clean(gitDir) != filepath.Clean(commonDir) {
 			continue
 		}
-		name := projectName(entry.Name())
 		if name == "" {
 			return nil, cli.Fail("usage", "cannot derive a member name from folder "+entry.Name(), "Rename the folder to use letters, digits, - or _")
 		}
@@ -208,6 +212,32 @@ func mirrorDelivery(ctx context.Context, project store.Project, cfg config.Confi
 		return memberMergeMode(cfg, target.Name, remote)
 	}
 	return cfg.Defaults.Delivery
+}
+
+func discoverWorkspaceMembers(ctx context.Context, db *store.DB, project store.Project, names ...string) error {
+	repos, err := db.ProjectRepos(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	names = slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		return slices.ContainsFunc(repos, func(repo store.ProjectRepo) bool { return repo.Name == name && repo.Status == store.RepoActive })
+	})
+	if len(names) == 0 {
+		return nil
+	}
+	detected, err := scanWorkspace(ctx, project.Root, names...)
+	if err != nil || len(detected) == 0 {
+		return err
+	}
+	return db.AddProjectRepos(ctx, project.ID, storedWorkspaceMembers(detected))
+}
+
+func storedWorkspaceMembers(detected []detectedRepo) []store.ProjectRepo {
+	repos := make([]store.ProjectRepo, 0, len(detected))
+	for _, repo := range detected {
+		repos = append(repos, store.ProjectRepo{Name: repo.Name, Path: repo.Path, DefaultBranch: repo.DefaultBranch, OriginHost: savedOriginHost(repo.Remote)})
+	}
+	return repos
 }
 
 func projectTargets(ctx context.Context, db *store.DB, project store.Project) ([]repoTarget, error) {
@@ -354,11 +384,7 @@ func registerDetected(ctx context.Context, db *store.DB, detected detectedProjec
 	case store.ProjectKindDirectory:
 		project, err = db.CreateDirectoryProject(ctx, detected.Name, detected.Root)
 	case store.ProjectKindWorkspace:
-		repos := make([]store.ProjectRepo, 0, len(detected.Repos))
-		for _, repo := range detected.Repos {
-			repos = append(repos, store.ProjectRepo{Name: repo.Name, Path: repo.Path, DefaultBranch: repo.DefaultBranch, OriginHost: savedOriginHost(repo.Remote)})
-		}
-		project, err = db.CreateWorkspaceProject(ctx, detected.Name, detected.Root, repos)
+		project, err = db.CreateWorkspaceProject(ctx, detected.Name, detected.Root, storedWorkspaceMembers(detected.Repos))
 	default:
 		project, err = db.CreateProject(ctx, detected.Name, detected.Root, detected.DefaultBranch)
 	}

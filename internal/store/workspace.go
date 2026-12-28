@@ -132,6 +132,14 @@ func (db *DB) ProjectRepos(ctx context.Context, projectID int64) ([]ProjectRepo,
 // SyncProjectRepos makes the stored members match a fresh scan: new members are
 // added, known ones refreshed and reactivated, and absent ones marked missing.
 func (db *DB) SyncProjectRepos(ctx context.Context, projectID int64, scanned []ProjectRepo) error {
+	return db.syncProjectRepos(ctx, projectID, scanned, false)
+}
+
+func (db *DB) AddProjectRepos(ctx context.Context, projectID int64, scanned []ProjectRepo) error {
+	return db.syncProjectRepos(ctx, projectID, scanned, true)
+}
+
+func (db *DB) syncProjectRepos(ctx context.Context, projectID int64, scanned []ProjectRepo, addOnly bool) error {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return err
@@ -142,9 +150,12 @@ func (db *DB) SyncProjectRepos(ctx context.Context, projectID int64, scanned []P
 	for _, repo := range scanned {
 		seen[repo.Name] = true
 		if _, err := tx.ExecContext(ctx, `INSERT INTO members(project_id, name, path, default_branch, status, created_at, updated_at, origin_host) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
-ON CONFLICT(project_id, name) DO UPDATE SET path=excluded.path, default_branch=excluded.default_branch, origin_host=excluded.origin_host, status='active', updated_at=excluded.updated_at`, projectID, repo.Name, repo.Path, repo.DefaultBranch, now, now, repo.OriginHost); err != nil {
+ON CONFLICT(project_id, name) DO UPDATE SET path=excluded.path, default_branch=CASE WHEN ? THEN members.default_branch ELSE excluded.default_branch END, origin_host=excluded.origin_host, status='active', updated_at=excluded.updated_at WHERE NOT ? OR members.status='missing'`, projectID, repo.Name, repo.Path, repo.DefaultBranch, now, now, repo.OriginHost, addOnly, addOnly); err != nil {
 			return err
 		}
+	}
+	if addOnly {
+		return tx.Commit()
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT name FROM members WHERE project_id=? AND status='active'`, projectID)
 	if err != nil {
