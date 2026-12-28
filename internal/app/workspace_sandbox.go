@@ -256,7 +256,7 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 			return path, err
 		}
 		baseRef := base
-		if project.Kind == store.ProjectKindRepo {
+		if task.Type != "research" && project.Kind == store.ProjectKindRepo {
 			baseRef = member.BaseRef
 			if plan, planErr := task.AdmittedBrief(); planErr == nil && plan != nil {
 				for _, selected := range plan.Execution.Members {

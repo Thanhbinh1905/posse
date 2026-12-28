@@ -54,11 +54,15 @@ func (s *Service) unmergedWork(ctx context.Context, db *store.DB, project store.
 			if member.repo.WorktreePath == "" || member.repo.BaseRef == "" || task.Branch == "" {
 				return member.repo.Repo + ": member Sandbox or base is unknown", nil
 			}
-			if member.task.TargetBranch == "" {
-				return member.repo.Repo + ": member target branch is unknown", nil
+			if task.Type == "research" {
+				member.task.BaseRef = member.repo.BaseRef
+			} else {
+				if member.task.TargetBranch == "" {
+					return member.repo.Repo + ": member target branch is unknown", nil
+				}
+				member.project.DefaultBranch = member.task.TargetBranch
+				member.task.BaseRef = member.task.TargetBranch
 			}
-			member.project.DefaultBranch = member.task.TargetBranch
-			member.task.BaseRef = member.task.TargetBranch
 			work, err := s.unmergedWork(ctx, db, member.project, member.task)
 			if err != nil {
 				return "", err
