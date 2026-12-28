@@ -65,11 +65,7 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 	if err := config.ValidateDelivery(delivery); err != nil {
 		return "", err
 	}
-	mirrorName := repo.Name
-	if mirrorName == "" {
-		mirrorName = project.Name
-	}
-	mirror := filepath.Join(home, "mirrors", project.Name, mirrorName+".git")
+	mirror := filepath.Join(home, "mirrors", project.Name, defaultValue(repo.Name, project.Name)+".git")
 	if err := os.MkdirAll(filepath.Dir(mirror), 0700); err != nil {
 		return "", err
 	}
@@ -83,15 +79,23 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		if err != nil {
 			origin = repo.Root
 		}
-		args := []string{"clone", "--bare", "--no-hardlinks", origin, mirror}
+		source := origin
 		if localOnly {
-			args = []string{"init", "--bare", "--initial-branch=" + repo.DefaultBranch, mirror}
+			source = repo.Root
 		}
-		if _, err := gitOutput(ctx, repo.Root, args...); err != nil {
+		if _, err := gitOutput(ctx, repo.Root, "clone", "--bare", "--no-hardlinks", source, mirror); err != nil {
 			return "", err
 		}
-		if _, err := gitOutput(ctx, mirror, "config", "remote.origin.url", origin); err != nil {
-			return "", err
+		if localOnly {
+			if repo.OriginHost == "local" && !strings.Contains(origin, "://") && !filepath.IsAbs(origin) {
+				origin = filepath.Join(repo.Root, origin)
+			}
+			if _, err := gitOutput(ctx, mirror, "remote", "set-url", "origin", origin); err != nil {
+				return "", err
+			}
+			if _, err := gitFetch(ctx, mirror, repo.Root, "+refs/remotes/origin/*:refs/remotes/origin/*"); err != nil {
+				return "", err
+			}
 		}
 		if _, err := gitOutput(ctx, mirror, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
 			return "", err
@@ -124,10 +128,9 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 			return "", err
 		}
 	}
-	if localOnly {
-		return mirror, nil
+	if !localOnly {
+		_, err = gitFetch(ctx, mirror, "origin")
 	}
-	_, err = gitFetch(ctx, mirror, "origin")
 	return mirror, err
 }
 

@@ -841,10 +841,7 @@ func taskBranchAvailableForRef(ctx context.Context, db *store.DB, project store.
 				return branchTaken(branch, "in repository "+repository+" at ref "+found)
 			}
 		}
-		if len(localOnly) > 0 && localOnly[0] {
-			continue
-		}
-		if _, err := gitOutput(ctx, target.Root, "remote", "get-url", "origin"); err == nil {
+		if _, err := gitOutput(ctx, target.Root, "remote", "get-url", "origin"); err == nil && (len(localOnly) == 0 || !localOnly[0]) {
 			remoteRef := "refs/heads/" + branch
 			found, err := gitOutput(ctx, target.Root, "ls-remote", "--heads", "origin", remoteRef)
 			if err != nil {
