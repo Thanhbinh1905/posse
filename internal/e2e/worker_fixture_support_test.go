@@ -42,6 +42,7 @@ type workerTabsOptions struct {
 	symlinkHome      bool
 	emptyFolder      bool
 	prepareFolder    func(repo string, env []string)
+	confine          bool // set before `up`, so the daemon confines too
 }
 
 func newWorkerTabsFixture(t *testing.T) *workerTabsFixture {
@@ -85,8 +86,9 @@ func newWorkerTabsFixtureWithOptions(t *testing.T, options workerTabsOptions) *w
 	}
 	for key, value := range map[string]string{
 		"POSSE_TEST_ROOT": root, "POSSE_E2E_WORKTREES": worktrees,
-		"PATH":            binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"GIT_AUTHOR_NAME": "Posse E2E", "GIT_AUTHOR_EMAIL": "posse-e2e@example.test", "GIT_COMMITTER_NAME": "Posse E2E", "GIT_COMMITTER_EMAIL": "posse-e2e@example.test",
+		"POSSE_TEST_CONFINE": map[bool]string{true: "1"}[options.confine],
+		"PATH":               binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"GIT_AUTHOR_NAME":    "Posse E2E", "GIT_AUTHOR_EMAIL": "posse-e2e@example.test", "GIT_COMMITTER_NAME": "Posse E2E", "GIT_COMMITTER_EMAIL": "posse-e2e@example.test",
 	} {
 		env = setEnv(env, key, value)
 	}
