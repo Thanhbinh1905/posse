@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -403,11 +404,27 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 	if err != nil {
 		return "", err
 	}
+	// Only a Worker that runs Greenhouse goes without the push hook.
+	useHooks := func(err error) error {
+		switch {
+		case err != nil:
+			return err
+		case task.Type == "change" && member.MergeMode == "greenhouse":
+			// Absent when the mirror has no setting to copy.
+			_, _ = gitOutput(ctx, path, "config", "--worktree", "--unset-all", "core.hooksPath")
+			return nil
+		}
+		lock, err := acquireFileLockWithin(ctx, mirror+".lock", fetchLockWaitBudget)
+		if err != nil {
+			return err
+		}
+		return errors.Join(refuseTargetPushes(ctx, mirror, path), lock.Close())
+	}
 	if strings.HasPrefix(member.BaseRef, "posse/t") {
 		member.Root = mirror
 	} else if defaultBranchUnborn(ctx, member.repoTarget) {
 		_, err = gitOutput(ctx, mirror, "worktree", "add", "--orphan", "-b", task.Branch, path)
-		return member.BaseRef, err
+		return member.BaseRef, useHooks(err)
 	}
 	plan, _ := task.AdmittedBrief()
 	var base string
@@ -434,7 +451,8 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 			return "", err
 		}
 	}
-	if _, err := gitOutput(ctx, mirror, "worktree", "add", "-b", task.Branch, path, base); err != nil {
+	_, err = gitOutput(ctx, mirror, "worktree", "add", "-b", task.Branch, path, base)
+	if err := useHooks(err); err != nil {
 		return "", err
 	}
 	return base, updateSubmodules(ctx, path)
