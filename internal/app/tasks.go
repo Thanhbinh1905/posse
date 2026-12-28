@@ -395,11 +395,15 @@ func (s *Service) launchAdmittedTask(ctx *axi.Context, db *store.DB, home string
 	worktreeLabel := task.PaneLabel
 	kind := taskKind(cfg, task)
 	var submoduleWarnings []any
+	localRefFallback := false
 	err := s.runActionStep(ctx.Context, db, intent, "sandbox.acquire", func() error {
 		var acquireErr error
-		task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext)
+		task.WorktreePath, acquireErr = s.acquireWorkspaceSandbox(ctx.Context, db, project, task, members, home, cfg.Pool.Clean, cfg.Pool.Setup, plan.Execution.RootContext, &localRefFallback)
 		if acquireErr != nil {
 			return acquireErr
+		}
+		if localRefFallback {
+			submoduleWarnings = append(submoduleWarnings, "Research Task uses local refs; origin was unreachable")
 		}
 		for _, member := range members {
 			missing, err := missingSubmodules(ctx.Context, filepath.Join(task.WorktreePath, member.Path), false)

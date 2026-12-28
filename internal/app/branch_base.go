@@ -60,7 +60,7 @@ func selectedBaseCommit(ctx context.Context, root, ref string) (string, error) {
 	return gitOutput(ctx, root, "rev-parse", "--verify", ref+"^{commit}")
 }
 
-func taskCheckoutBase(ctx context.Context, root string, task store.Task, member, fallback string) (string, error) {
+func taskCheckoutBase(ctx context.Context, root string, task store.Task, member, fallback string, localFallback ...*bool) (string, error) {
 	plan, err := task.AdmittedBrief()
 	if err != nil || plan == nil {
 		return fallback, err
@@ -80,9 +80,33 @@ func taskCheckoutBase(ctx context.Context, root string, task store.Task, member,
 			branch := strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/origin/"), "refs/heads/")
 			if _, err := gitOutput(ctx, root, "remote", "get-url", "origin"); err == nil {
 				if _, err := gitFetch(ctx, root, "origin", "refs/heads/"+branch); err != nil {
-					return "", err
+					if task.Type != "research" {
+						return "", err
+					}
+					if _, reachableErr := gitOutput(ctx, root, "ls-remote", "--heads", "origin", "refs/heads/"+branch); reachableErr == nil {
+						return "", err
+					}
+					ref = "refs/heads/" + branch
+					if _, localErr := gitOutput(ctx, root, "rev-parse", "--verify", ref+"^{commit}"); localErr != nil {
+						ref = "refs/remotes/origin/" + branch
+						if _, cachedErr := gitOutput(ctx, root, "rev-parse", "--verify", ref+"^{commit}"); cachedErr != nil {
+							return "", err
+						}
+					}
+					if len(localFallback) > 0 && localFallback[0] != nil {
+						*localFallback[0] = true
+					}
+				} else {
+					ref = "refs/remotes/origin/" + branch
 				}
-				ref = "refs/remotes/origin/" + branch
+			} else if task.Type == "research" {
+				ref = "refs/heads/" + branch
+				if _, localErr := gitOutput(ctx, root, "rev-parse", "--verify", ref+"^{commit}"); localErr != nil {
+					return "", localErr
+				}
+				if len(localFallback) > 0 && localFallback[0] != nil {
+					*localFallback[0] = true
+				}
 			}
 			return gitOutput(ctx, root, "rev-parse", "--verify", ref+"^{commit}")
 		}
