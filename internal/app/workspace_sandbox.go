@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -413,7 +414,11 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 			_, _ = gitOutput(ctx, path, "config", "--worktree", "--unset-all", "core.hooksPath")
 			return nil
 		}
-		return refuseTargetPushes(ctx, mirror, path)
+		lock, err := acquireFileLockWithin(ctx, mirror+".lock", fetchLockWaitBudget)
+		if err != nil {
+			return err
+		}
+		return errors.Join(refuseTargetPushes(ctx, mirror, path), lock.Close())
 	}
 	if strings.HasPrefix(member.BaseRef, "posse/t") {
 		member.Root = mirror

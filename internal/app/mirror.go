@@ -147,13 +147,14 @@ func prepareMirrorPushHook(ctx context.Context, mirror string) error {
 	if err := os.MkdirAll(hooks, 0700); err != nil {
 		return err
 	}
-	for _, name := range strings.Fields("pre-push pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge post-rewrite applypatch-msg pre-applypatch post-applypatch pre-auto-gc") {
-		content := "#!/bin/sh\n" + forwardHook
-		if name == "pre-push" {
-			content = guardedPushHook
-		}
-		// Read-only, so a hook installer cannot write over the refusal.
+	// Read-only, so a hook installer cannot write over the refusal.
+	for name, content := range map[string]string{"pre-push": guardedPushHook, "forward": "#!/bin/sh\n" + forwardHook} {
 		if err := atomicfile.Write(filepath.Join(hooks, name), []byte(content), 0500); err != nil {
+			return err
+		}
+	}
+	for _, name := range strings.Fields("pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge post-rewrite applypatch-msg pre-applypatch post-applypatch pre-auto-gc") {
+		if err := os.Symlink("forward", filepath.Join(hooks, name)); err != nil && !os.IsExist(err) {
 			return err
 		}
 	}
