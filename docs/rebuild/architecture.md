@@ -137,7 +137,7 @@ I1, I2 and I3 guard later steps: merge, close and start. A `done` that names a w
 posse _event <source> <name>        # JSON payload on stdin, or Codex notify JSON as the last argument
 ```
 
-`<source>` is `claude`, `codex`, `pi`, `opencode` or `herdr`. The launch environment carries `POSSE_HOME`, `POSSE_PROJECT` and `POSSE_TASK` (absent for the Lead). `posse _event` maps the payload to one Posse event, inserts one `events` row and exits 0 in every case, so a failing hook can never block a harness. Its only output is the nudge of section 1. A malformed payload gets kind `unknown`. `data_json` keeps the payload only for `turn_end`, `usage_limit` and `skill`, and `session_id` for every event of a Codex Lead; other hook events store `{}`.
+`<source>` is `claude`, `codex`, `pi`, `opencode` or `herdr`. The launch environment carries `POSSE_HOME`, `POSSE_PROJECT` and `POSSE_TASK` (absent for the Lead). `posse _event` maps the payload to one Posse event, inserts one `events` row and exits 0 in every case, so a failing hook can never block a harness. Its only output is the nudge of section 1. A malformed payload gets kind `unknown`. `data_json` keeps the payload only for `turn_end`, `usage_limit` and `skill`, the error text for `provider_error` (for Claude Code also its `ANTHROPIC_BASE_URL`), and `session_id` for every event of a Codex Lead; other hook events store `{}`.
 
 The event set:
 
@@ -147,6 +147,7 @@ The event set:
 | `turn_end` | `Stop` | `Stop` hook, or `notify` `agent-turn-complete` | `agent_settled` (`aborted` flag) | `session.idle` |
 | `approval_wait` | `Notification` `permission_prompt` | `PermissionRequest` hook | `ui_prompt_start` (Pi has no tool approval) | `permission.asked`, `question.asked` |
 | `usage_limit` | `StopFailure` (matcher `rate_limit`, `billing_error`) | none | `agent_end` with `stopReason = error`, or `after_provider_response` status 429 | `session.status` = `retry` with `message`, or `session.error`, when the text names a usage limit |
+| `provider_error` | `StopFailure` with `server_error`, which covers a lost connection and an HTTP 5xx response | none | `agent_end` with `stopReason = error` and another text | none |
 | `exit` | `SessionEnd` with `reason` | `SessionEnd` hook | `session_shutdown` with `reason` | `server.instance.disposed` |
 | `skill` | `PostToolUse`, tool `Skill`, or `Read` of a `SKILL.md` | `PostToolUse` whose command reads a `SKILL.md` | `tool_call` reading a `SKILL.md` | `tool.execute.after`, tool `skill` or a read of a `SKILL.md` |
 
@@ -289,7 +290,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | `pr_checks_failed` | a required check fails on a PR head | PR, head |
 | `pr_review_comments` | new review comments on a PR | PR, last comment timestamp and IDs at that timestamp |
 | `pr_closed` | a PR closes unmerged outside Posse | PR |
-| `recovery` | the daemon restored Workers after a restart (section 8) | none: raised once per Herdr server |
+| `recovery` | the daemon restored Workers after a restart, or continues a Lead turn that a provider error ended (section 8) | none: raised once per Herdr server or retry |
 | `posse_error` | a daemon step fails 3 times in a row (`gh` auth, fetch, disk, action) | step, first failure id |
 | `sync_lock_held` | Project sync skips a repository lock continuously for 1 min | lock file and first skip time |
 
@@ -414,6 +415,7 @@ Other cases go elsewhere:
   | same | same | any | none: nothing is relaunched |
 
   A failed relaunch is not retried. `recovered.progress` keeps each result, so a daemon that stops during a restore continues it and still reports every Worker. Without `/proc`, such as on macOS, Posse cannot tell Herdr servers apart and relaunches nothing. Relaunch keeps the reusable pane shell and stops old Worker processes in the Task scope or carrying the Task's unique `POSSE_TASK_ID` marker. Without a systemd user manager, detached processes that clear the marker may survive because Posse cannot identify them safely. Nothing asks.
+- **Failed turn.** A Claude turn that ends on a `provider_error` starts no other turn by itself. The daemon sends a HEAD request to the recorded `ANTHROPIC_BASE_URL`, or to `https://api.anthropic.com`, and takes any HTTP response as an answer. It then prompts the agent to continue: a Worker through a queued message, the Lead through a `recovery` Notice, and records a `turn_retry` event. The first prompt comes 1 minute after the failure, and each further one waits twice as long. After 5 prompts without a turn that ends well it stops, and `stalled` reports a Worker with the error. A Task with a current declaration is left alone.
 - **Orphan.** When a merged Task has commits beyond the merged head or uncommitted changes, its close stops at step 1 and raises a `discard` Decision that lists them. The Lead starts a new Task from the branch, or the User approves the discard.
 - **Removed kinds.** `review_cap`, `review`, `review_dispute` and `greenhouse_coverage` go with W1. Dependency waits no longer need a Decision. `worker_exited` and `pr_closed` become Notices. `teardown_dependants` goes with dependency waits.
 

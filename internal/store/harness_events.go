@@ -178,3 +178,35 @@ func (db *DB) ClaimNudge(ctx context.Context, source, project, task, pane string
 	count, err := result.RowsAffected()
 	return count == 1, err
 }
+
+// FailedTurn is a Claude turn that a provider error ended and nothing
+// continued yet. Retries counts the prompts since the last turn that ended well.
+type FailedTurn struct {
+	TaskID, FailedAt int64
+	Task, Error, URL string
+	Retries          int
+}
+
+// FailedTurns returns the failed turns of the Lead, with an empty Task, and of
+// the active Tasks without a current declaration.
+func (db *DB) FailedTurns(ctx context.Context, projectID int64) ([]FailedTurn, error) {
+	rows, err := db.QueryContext(ctx, `SELECT COALESCE(t.id,0), COALESCE('t'||t.seq,''), f.received_at, json_extract(f.data_json,'$.error'), COALESCE(json_extract(f.data_json,'$.url'),''),
+ (SELECT COUNT(*) FROM events r WHERE r.project_id=f.project_id AND r.task_id IS f.task_id AND r.kind='turn_retry'
+  AND r.id>COALESCE((SELECT MAX(o.id) FROM events o WHERE o.project_id=f.project_id AND o.task_id IS f.task_id AND o.kind IN ('turn_end','nudge','session_start')),0))
+FROM events f LEFT JOIN tasks t ON t.id=f.task_id
+WHERE f.project_id=? AND f.source='claude' AND f.kind='provider_error' AND (f.task_id IS NULL OR t.state='active' AND `+currentDeclarationSQL+`='')
+ AND NOT EXISTS(SELECT 1 FROM events n WHERE n.project_id=f.project_id AND n.task_id IS f.task_id AND n.id>f.id AND n.kind<>'unknown')`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var turns []FailedTurn
+	for rows.Next() {
+		var turn FailedTurn
+		if err := rows.Scan(&turn.TaskID, &turn.Task, &turn.FailedAt, &turn.Error, &turn.URL, &turn.Retries); err != nil {
+			return nil, err
+		}
+		turns = append(turns, turn)
+	}
+	return turns, rows.Err()
+}
