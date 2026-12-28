@@ -1785,6 +1785,12 @@ func (s *Service) sendInterrupt(ctx *axi.Context, db *store.DB, project store.Pr
 		}
 		return s.regenerateProjects(ctx.Context, db)
 	}
+	if relaunching, err := relaunchInProgress(ctx.Context, db, task.ID); err != nil || relaunching {
+		if err == nil {
+			err = cli.Fail("message_not_ready", "The Worker is being relaunched, so the interrupt was not sent", "Retry after the relaunch finishes").WithRetry(true)
+		}
+		return errors.Join(err, cleanupUnsent())
+	}
 	outcome, err := s.interruptTask(reservationCtx, db, task, cfg, true)
 	message, readErr := db.MessageByID(ctx.Context, messageID)
 	if err != nil || readErr != nil {
@@ -2074,6 +2080,9 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 		_ = db.FinishAction(ctx, intent.ID, intent.ProcessID)
 	}()
 	track := func(step string, action func() error) error { return s.runActionStep(ctx, db, intent, step, action) }
+	if err := track("messages.settle", func() error { return waitMessageDeliveries(ctx, db, task.ID) }); err != nil {
+		return failure(err)
+	}
 	gitStateReport := ""
 	if err := track("git.inspect", func() error {
 		var inspectErr error
