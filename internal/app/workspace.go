@@ -210,6 +210,22 @@ func mirrorDelivery(ctx context.Context, project store.Project, cfg config.Confi
 	return cfg.Defaults.Delivery
 }
 
+func syncWorkspaceMembers(ctx context.Context, db *store.DB, project store.Project) error {
+	detected, err := scanWorkspace(ctx, project.Root)
+	if err != nil {
+		return err
+	}
+	return db.SyncProjectRepos(ctx, project.ID, storedWorkspaceMembers(detected))
+}
+
+func storedWorkspaceMembers(detected []detectedRepo) []store.ProjectRepo {
+	repos := make([]store.ProjectRepo, 0, len(detected))
+	for _, repo := range detected {
+		repos = append(repos, store.ProjectRepo{Name: repo.Name, Path: repo.Path, DefaultBranch: repo.DefaultBranch, OriginHost: savedOriginHost(repo.Remote)})
+	}
+	return repos
+}
+
 func projectTargets(ctx context.Context, db *store.DB, project store.Project) ([]repoTarget, error) {
 	if project.IsDirectory() {
 		return nil, nil
@@ -354,11 +370,7 @@ func registerDetected(ctx context.Context, db *store.DB, detected detectedProjec
 	case store.ProjectKindDirectory:
 		project, err = db.CreateDirectoryProject(ctx, detected.Name, detected.Root)
 	case store.ProjectKindWorkspace:
-		repos := make([]store.ProjectRepo, 0, len(detected.Repos))
-		for _, repo := range detected.Repos {
-			repos = append(repos, store.ProjectRepo{Name: repo.Name, Path: repo.Path, DefaultBranch: repo.DefaultBranch, OriginHost: savedOriginHost(repo.Remote)})
-		}
-		project, err = db.CreateWorkspaceProject(ctx, detected.Name, detected.Root, repos)
+		project, err = db.CreateWorkspaceProject(ctx, detected.Name, detected.Root, storedWorkspaceMembers(detected.Repos))
 	default:
 		project, err = db.CreateProject(ctx, detected.Name, detected.Root, detected.DefaultBranch)
 	}

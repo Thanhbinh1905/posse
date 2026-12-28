@@ -132,16 +132,20 @@ func requireGreenhouseMember(ctx context.Context, cfg config.Config, target repo
 	return nil
 }
 
-func requireDeliverySetting(ctx context.Context, db *store.DB, home string, project store.Project, key, delivery string) error {
-	member, isMember := deliveryMember(key)
+func requireRepositorySetting(ctx context.Context, db *store.DB, home string, project store.Project, key string, value any) error {
+	member, field, isMember := repositorySetting(key)
+	delivery, _ := value.(string)
 	if key != "delivery" && !isMember {
 		return nil
 	}
 	if project.Kind != store.ProjectKindWorkspace {
-		if isMember {
+		if isMember && field == "delivery" {
 			return cli.Fail("config_invalid", key+" applies only to a Workspace Project", "Use `posse config set delivery "+delivery+" --project "+project.Name+"`")
 		}
 		return nil
+	}
+	if err := syncWorkspaceMembers(ctx, db, project); err != nil {
+		return err
 	}
 	cfg, err := config.LoadReadOnly(home, project.Name)
 	if err != nil {
@@ -149,7 +153,7 @@ func requireDeliverySetting(ctx context.Context, db *store.DB, home string, proj
 	}
 	if isMember {
 		target, err := projectTarget(ctx, db, project, member)
-		if err != nil {
+		if err != nil || field != "delivery" {
 			return err
 		}
 		if delivery == "greenhouse" {
@@ -178,11 +182,8 @@ func requireDeliverySetting(ctx context.Context, db *store.DB, home string, proj
 	return nil
 }
 
-func deliveryMember(key string) (string, bool) {
-	member, found := strings.CutPrefix(key, "repositories.")
-	if !found {
-		return "", false
-	}
-	member, found = strings.CutSuffix(member, ".delivery")
-	return strings.Trim(member, `"'`), found
+func repositorySetting(key string) (member, field string, ok bool) {
+	rest, prefixed := strings.CutPrefix(key, "repositories.")
+	member, field, hasField := strings.Cut(rest, ".")
+	return strings.Trim(member, `"'`), field, prefixed && hasField
 }
