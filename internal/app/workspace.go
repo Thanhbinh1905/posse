@@ -47,8 +47,6 @@ type repoTarget struct {
 	Root          string
 	DefaultBranch string
 	OriginHost    string
-	// Greenhouse marks a member an open Greenhouse Task holds, whatever the config now says.
-	Greenhouse bool
 }
 
 // currentDir returns the working directory with symlinks resolved, so it compares
@@ -206,9 +204,6 @@ func projectMergeMode(ctx context.Context, project store.Project, cfg config.Con
 }
 
 func mirrorDelivery(ctx context.Context, project store.Project, cfg config.Config, target repoTarget) string {
-	if target.Greenhouse {
-		return "greenhouse"
-	}
 	if project.Kind == store.ProjectKindWorkspace {
 		remote := target.OriginHost
 		if remote == "" {

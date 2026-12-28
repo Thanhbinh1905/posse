@@ -28,7 +28,7 @@ import (
 const fixtureLockName = ".posse-e2e-fixture.lock"
 
 const mirrorTargetPushCommands = `
-      if [ -f "$(git rev-parse --git-common-dir)/hooks/pre-push" ]; then
+      if [ -f "$(git rev-parse --git-path hooks/pre-push)" ]; then
         main_command='git push origin HEAD:refs/heads/main'
       else
         main_command='git update-ref refs/heads/main HEAD'

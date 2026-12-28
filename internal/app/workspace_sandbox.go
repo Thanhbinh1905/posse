@@ -254,10 +254,6 @@ func (s *Service) acquireWorkspaceSandbox(ctx context.Context, db *store.DB, pro
 	rows := make([]store.TaskRepo, 0, len(members))
 	for _, member := range members {
 		worktree := filepath.Join(path, member.Path)
-		var err error
-		if member.Greenhouse, err = openGreenhouseMember(ctx, db, project, member.Name); err != nil {
-			return path, err
-		}
 		base, err := addWorkspaceMember(ctx, home, project, task, member, worktree, localFallback...)
 		if err != nil {
 			return path, err
@@ -407,11 +403,21 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 	if err != nil {
 		return "", err
 	}
+	// Only a Worker that runs Greenhouse goes without the push hook.
+	useHooks := func(err error) error {
+		switch {
+		case err != nil:
+			return err
+		case task.Type == "change" && member.MergeMode == "greenhouse":
+			return setWorktreeHooks(ctx, path, filepath.Join(mirror, "hooks"))
+		}
+		return refuseTargetPushes(ctx, mirror, path)
+	}
 	if strings.HasPrefix(member.BaseRef, "posse/t") {
 		member.Root = mirror
 	} else if defaultBranchUnborn(ctx, member.repoTarget) {
 		_, err = gitOutput(ctx, mirror, "worktree", "add", "--orphan", "-b", task.Branch, path)
-		return member.BaseRef, err
+		return member.BaseRef, useHooks(err)
 	}
 	plan, _ := task.AdmittedBrief()
 	var base string
@@ -438,7 +444,8 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 			return "", err
 		}
 	}
-	if _, err := gitOutput(ctx, mirror, "worktree", "add", "-b", task.Branch, path, base); err != nil {
+	_, err = gitOutput(ctx, mirror, "worktree", "add", "-b", task.Branch, path, base)
+	if err := useHooks(err); err != nil {
 		return "", err
 	}
 	return base, updateSubmodules(ctx, path)

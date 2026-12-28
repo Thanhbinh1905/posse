@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
@@ -131,13 +130,9 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		if err := removeMirrorPushHook(mirror); err != nil {
 			return "", err
 		}
-	} else {
-		if err := os.MkdirAll(filepath.Join(mirror, "hooks"), 0700); err != nil {
-			return "", err
-		}
-		if err := atomicfile.Write(filepath.Join(mirror, "hooks", "pre-push"), []byte(mirrorPushHook), 0700); err != nil {
-			return "", err
-		}
+	}
+	if err := prepareMirrorPushHook(ctx, mirror); err != nil {
+		return "", err
 	}
 	if !localOnly {
 		_, err = gitFetch(ctx, mirror, "origin")
@@ -145,7 +140,45 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 	return mirror, err
 }
 
-func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string, db *store.DB) error {
+// Greenhouse refuses any executable hook it can see, so the push hook lives
+// outside the mirror's shared hooks and each protected worktree points at it.
+func prepareMirrorPushHook(ctx context.Context, mirror string) error {
+	hooks := filepath.Join(mirror, "posse-hooks")
+	if err := os.MkdirAll(hooks, 0700); err != nil {
+		return err
+	}
+	if err := atomicfile.Write(filepath.Join(hooks, "pre-push"), []byte(mirrorPushHook), 0700); err != nil {
+		return err
+	}
+	if enabled, _ := gitOutput(ctx, mirror, "config", "--get", "extensions.worktreeConfig"); enabled == "true" {
+		return nil
+	}
+	// With worktreeConfig on, a shared core.bare would make every worktree bare.
+	for _, args := range [][]string{{"--file", filepath.Join(mirror, "config.worktree"), "core.bare", "true"}, {"--unset-all", "core.bare"}, {"extensions.worktreeConfig", "true"}} {
+		if _, err := gitOutput(ctx, mirror, append([]string{"config"}, args...)...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refuseTargetPushes covers a push from the worktree or from the mirror itself.
+// `git worktree add` copies the mirror's setting, so a Greenhouse worktree overrides it.
+func refuseTargetPushes(ctx context.Context, mirror, worktree string) error {
+	hooks := filepath.Join(mirror, "posse-hooks")
+	if _, err := gitOutput(ctx, mirror, "config", "--file", filepath.Join(mirror, "config.worktree"), "core.hooksPath", hooks); err != nil {
+		return err
+	}
+	return setWorktreeHooks(ctx, worktree, hooks)
+}
+
+func setWorktreeHooks(ctx context.Context, worktree, hooks string) error {
+	_, err := gitOutput(ctx, worktree, "config", "--worktree", "core.hooksPath", hooks)
+	return err
+}
+
+// migrateMirrorPushHooks moves mirrors off the shared push hook of older builds.
+func (s *Service) migrateMirrorPushHooks(ctx context.Context, home string, db *store.DB) error {
 	projects, err := db.Projects(ctx)
 	if err != nil {
 		return err
@@ -160,23 +193,18 @@ func (s *Service) migrateGreenhouseMirrorHooks(ctx context.Context, home string,
 }
 
 func migrateProjectMirrorHooks(ctx context.Context, home string, db *store.DB, project store.Project) error {
-	cfg, err := config.Load(home, project.Name)
-	if err != nil || project.IsDirectory() {
-		return err
+	if project.IsDirectory() {
+		return nil
 	}
 	targets, err := projectTargets(ctx, db, project)
 	if err != nil {
 		return err
 	}
+	tasks, err := db.OpenTasks(ctx, project.ID)
+	if err != nil {
+		return err
+	}
 	for _, target := range targets {
-		// The stored origin is stale for a member that gained one after registration.
-		target.OriginHost = ""
-		if target.Greenhouse, err = openGreenhouseMember(ctx, db, project, target.Name); err != nil {
-			return err
-		}
-		if mirrorDelivery(ctx, project, cfg, target) != "greenhouse" {
-			continue
-		}
 		mirror := filepath.Join(home, "mirrors", project.Name, target.Name+".git")
 		if _, err := os.Stat(filepath.Join(mirror, "HEAD")); os.IsNotExist(err) {
 			continue
@@ -185,30 +213,38 @@ func migrateProjectMirrorHooks(ctx context.Context, home string, db *store.DB, p
 		if err != nil {
 			return err
 		}
-		if err := errors.Join(removeMirrorPushHook(mirror), lock.Close()); err != nil {
+		if err := errors.Join(migrateMirrorHook(ctx, db, mirror, target.Name, tasks), lock.Close()); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// openGreenhouseMember reports whether an open Task Merges the member through
-// Greenhouse, which refuses the push hook of the mirror they share.
-func openGreenhouseMember(ctx context.Context, db *store.DB, project store.Project, name string) (bool, error) {
-	tasks, err := db.OpenTasks(ctx, project.ID)
-	if err != nil {
-		return false, err
+// The shared hook goes last, so a failed migration leaves pushes refused.
+func migrateMirrorHook(ctx context.Context, db *store.DB, mirror, member string, tasks []store.Task) error {
+	if err := prepareMirrorPushHook(ctx, mirror); err != nil {
+		return err
 	}
 	for _, task := range tasks {
-		plan, err := task.AdmittedBrief()
+		repos, err := db.TaskRepos(ctx, task.ID)
 		if err != nil {
-			return false, err
+			return err
 		}
-		if plan != nil && slices.ContainsFunc(plan.Execution.Members, func(member store.Member) bool { return member.Name == name && member.Delivery == "greenhouse" }) {
-			return true, nil
+		for _, repo := range repos {
+			if repo.Repo != member || task.Type == "change" && repo.MergeMode == "greenhouse" {
+				continue
+			}
+			// A Sandbox that is gone, or not this mirror's, is not Posse's to configure.
+			common, err := gitOutput(ctx, repo.WorktreePath, "rev-parse", "--path-format=absolute", "--git-common-dir")
+			if err != nil || resolvedPath(common) != resolvedPath(mirror) {
+				continue
+			}
+			if err := refuseTargetPushes(ctx, mirror, repo.WorktreePath); err != nil {
+				return err
+			}
 		}
 	}
-	return false, nil
+	return removeMirrorPushHook(mirror)
 }
 
 func removeMirrorPushHook(mirror string) error {
