@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,13 +78,75 @@ func (launch leadLaunch) withResume(kindName string, kind config.Kind, session s
 	return launch
 }
 
-func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, snapshot herdr.Snapshot) error {
+const cleanStopFile = "daemon-stopped"
+
+func recoveryPath(home, project string) string {
+	return filepath.Join(home, "projects", project, "recovered")
+}
+
+func holdsLeadPane(snapshot herdr.Snapshot, project store.Project) bool {
+	_, found := herdr.FindPane(snapshot.Panes, snapshot.RecordedPane(project.LeadPaneID, project.LeadLabel, project.LeadServer), project.LeadLabel)
+	return found
+}
+
+// recoverWorkers restores the Workers that ended with an earlier Herdr server,
+// once per server. A server without the Lead pane, such as another Herdr
+// session, does not hold the Project.
+func (s *Service) recoverWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, snapshot herdr.Snapshot) error {
+	project, err := db.ProjectByID(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	path := recoveryPath(home, project.Name)
+	recorded, _ := os.ReadFile(path)
+	server, boot, _ := strings.Cut(string(recorded), " ")
+	if len(recorded) == 0 {
+		server = project.LeadServer
+	}
+	current := snapshot.ServerStartedAt + " " + store.BootID()
+	if snapshot.ServerStartedAt == "" || string(recorded) == current || project.IsDown() || !holdsLeadPane(snapshot, project) {
+		return nil
+	}
+	if server != snapshot.ServerStartedAt || boot != "" && boot != store.BootID() {
+		if err := s.restoreWorkers(ctx, db, home, project, cfg, snapshot, restartCause(home, boot, snapshot.ServerStartedAt)); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, []byte(current), 0o600)
+}
+
+// restartCause says what ended the Workers. The last daemon of the earlier boot
+// recorded a clean stop unless the machine lost power or crashed.
+func restartCause(home, boot, server string) string {
+	if boot == "" || boot == store.BootID() {
+		_, ticks, _ := strings.Cut(server, ":")
+		return "Herdr restarted" + sinceBoot(ticks)
+	}
+	if stopped, _ := os.ReadFile(filepath.Join(home, cleanStopFile)); string(stopped) == boot {
+		return "Machine restarted" + sinceBoot("0")
+	}
+	return "Machine lost power or crashed, and started again" + sinceBoot("0")
+}
+
+// sinceBoot formats a kernel start time, in ticks of 10 ms, as a wall clock time.
+func sinceBoot(ticks string) string {
+	stat, _ := os.ReadFile("/proc/stat")
+	_, after, _ := strings.Cut(string(stat), "\nbtime ")
+	line, _, _ := strings.Cut(after, "\n")
+	booted, bootErr := strconv.ParseInt(line, 10, 64)
+	offset, err := strconv.ParseInt(ticks, 10, 64)
+	if bootErr != nil || err != nil {
+		return ""
+	}
+	return " at " + time.Unix(booted+offset/100, 0).Format("15:04")
+}
+
+func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, snapshot herdr.Snapshot, cause string) error {
 	tasks, err := db.LiveTasks(ctx, project.ID)
 	if err != nil {
 		return err
 	}
-	var restored []string
-	var failures error
+	var restored, failed []string
 	for _, candidate := range tasks {
 		task, err := db.TaskByID(ctx, project.ID, candidate.ID)
 		if err != nil {
@@ -91,35 +155,66 @@ func (s *Service) restoreWorkers(ctx context.Context, db *store.DB, home string,
 		if task.Declared == "fail" || !recoverableTask(task) {
 			continue
 		}
+		// The daemon resumes an unfinished command by itself.
+		if _, err := db.ActionByTask(ctx, task.ID); !store.IsNotFound(err) {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		id := taskIDString(task.Seq)
 		pane, found := findTaskPane(snapshot.Panes, task)
 		if found && pane.WorkspaceID != project.HerdrWorkspaceID {
 			s.placeWorkerWorkspace(ctx, db, home, project.ID, task.ID, project.HerdrWorkspaceID, pane.WorkspaceID)
 		}
 		running := task.AgentServerStartedAt == snapshot.ServerStartedAt && hasLiveAgent(pane) || task.AgentServerStartedAt == "" && paneAgentRunning(pane)
+		if found && !running {
+			// A live handoff replaces the Herdr server but keeps the processes, and
+			// Herdr detects their agents only later.
+			info, err := s.paneProcesses(ctx, pane.PaneID)
+			running = err == nil && slices.ContainsFunc(info.ForegroundProcesses, func(process paneForegroundProcess) bool {
+				return processRunsAgent(process.Name, info.ForegroundProcesses, process.PID, taskKind(cfg, task)) && processInTask(process.PID, home, project.Name, task)
+			})
+		}
 		if found && running {
 			unconfined, err := s.taskHarnessUnconfined(ctx, task, pane, cfg.Sandbox.Confine, taskKind(cfg, task))
 			if err != nil && !missingPaneError(err) {
-				failures = errors.Join(failures, fmt.Errorf("restore %s: %w", taskIDString(task.Seq), err))
+				failed = append(failed, id+" could not be checked: "+truncate(err.Error(), 300))
 				continue
 			}
 			if err == nil && !unconfined {
 				continue
 			}
 		}
-		since := time.Now().UnixMilli()
 		if _, err := s.relaunchTaskAttempt(ctx, db, home, project, cfg, task, "", true, 0, 0); err != nil {
-			failures = errors.Join(failures, fmt.Errorf("restore %s: %w", taskIDString(task.Seq), err))
-			// The old Worker may have recorded no exit, so a restore that left no agent reports it.
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			failed = append(failed, id+" did not start: "+truncate(err.Error(), 300)+". Run `posse relaunch "+id+"`")
+			// The old Worker may have recorded no exit. This row gives the Task its
+			// failure reason; it is settled because the recovery Notice names the Task.
 			if current, currentErr := db.TaskByID(ctx, project.ID, task.ID); currentErr == nil && !s.paneHasAgentAuthority(ctx, current.PaneID) {
-				key := "restore:" + snapshot.ServerStartedAt
-				failures = errors.Join(failures, db.KeyExitNotices(ctx, task.ID, key, since), db.CreateNoticeOnce(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_exited", Summary: task.Title + ": Worker exited", DataJSON: fmt.Sprintf(`{"task_launches":%d}`, current.Launches), CreatedAt: time.Now().UnixMilli()}, key))
+				if _, err := db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_exited", Summary: task.Title + ": Worker exited", DataJSON: fmt.Sprintf(`{"task_launches":%d}`, current.Launches), CreatedAt: time.Now().UnixMilli()}); err != nil {
+					return err
+				}
+				if err := db.SettleExitNotices(ctx, task.ID); err != nil {
+					return err
+				}
 			}
 			continue
 		}
-		restored = append(restored, taskDisplayName(task))
+		restored = append(restored, id)
 	}
-	if len(restored) > 0 {
-		_, err = db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "recovery", Summary: "Restored Workers: " + strings.Join(restored, ", "), DataJSON: marshalJSON(map[string]any{"server_started_at": snapshot.ServerStartedAt, "tasks": restored})})
+	if len(restored)+len(failed) == 0 {
+		return nil
 	}
-	return errors.Join(failures, err)
+	summary := []string{cause}
+	if len(restored) == 1 {
+		summary = append(summary, restored[0]+" is running again")
+	} else if len(restored) > 1 {
+		summary = append(summary, strings.Join(restored, ", ")+" are running again")
+	}
+	summary = append(summary, failed...)
+	_, err = db.CreateNotice(ctx, store.Notice{ProjectID: project.ID, Kind: "recovery", Summary: strings.Join(summary, ". ") + ".", DataJSON: marshalJSON(map[string]any{"server_started_at": snapshot.ServerStartedAt, "tasks": restored})})
+	return err
 }

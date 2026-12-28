@@ -15,6 +15,7 @@ import (
 	"github.com/thanhbinh1905/posse/internal/axi"
 	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
+	"github.com/thanhbinh1905/posse/internal/daemon"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/sessionref"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -23,10 +24,11 @@ import (
 const (
 	leadSetupEnv = "POSSE_LEAD_SETUP"
 	takeoverHelp = "Ask the User, then run `posse up --instructions --replace --quote \"<User's words>\"`"
-	// A setup that restarts Workers holds the Lead lock for longer than this;
+	// A setup that waits for recoveryWait holds the Lead lock for longer than this;
 	// the waiting one then reports blocked and can run again.
 	leadLockWait     = 15 * time.Second
 	leadDetectWait   = 10 * time.Second
+	recoveryWait     = time.Minute
 	repositoryBudget = 10 * time.Second
 )
 
@@ -85,7 +87,7 @@ func (s *Service) setUpLead(ctx *axi.Context, parsed upArgs) error {
 	if err != nil {
 		return printLeadBlocked(ctx, configError(err))
 	}
-	outcome, err := s.bindLead(ctx, db, home, project, cfg, setup, parsed)
+	outcome, err := s.bindLead(ctx, db, home, project, setup, parsed)
 	if err != nil {
 		return blockedUnlessRefused(ctx, err)
 	}
@@ -167,7 +169,7 @@ type leadOutcome struct {
 	report  leadReport
 }
 
-func (s *Service) bindLead(ctx *axi.Context, db *store.DB, home string, project store.Project, cfg config.Config, setup leadSetup, parsed upArgs) (leadOutcome, error) {
+func (s *Service) bindLead(ctx *axi.Context, db *store.DB, home string, project store.Project, setup leadSetup, parsed upArgs) (leadOutcome, error) {
 	paneID := s.callerPane(ctx.Context)
 	lock, err := acquireLeadLock(ctx.Context, home, project.Name)
 	if errors.Is(err, store.ErrBusy) {
@@ -232,7 +234,10 @@ func (s *Service) bindLead(ctx *axi.Context, db *store.DB, home string, project 
 	if !bound && !systemdUserManagerReachable(ctx.Context) {
 		_, _ = fmt.Fprintln(ctx.ErrOut, taskScopeDegradedNotice)
 	}
-	outcome.report.add("restart the Workers", s.recoverWorkers(ctx.Context, db, home, project, cfg, snapshot, lock))
+	if snapshot.ServerStartedAt != "" {
+		awaitRecovery(ctx.Context, db, home, project, snapshot.ServerStartedAt)
+		outcome.report.add("record the Herdr server", os.WriteFile(lock.Name(), []byte(snapshot.ServerStartedAt), 0o600))
+	}
 	return outcome, nil
 }
 
@@ -323,27 +328,18 @@ func (s *Service) labelLead(ctx context.Context, db *store.DB, project store.Pro
 	return s.regenerateProjects(ctx, db)
 }
 
-// recoverWorkers runs once per Herdr server, so a setup that runs again after a
-// compaction restarts nothing.
-func (s *Service) recoverWorkers(ctx context.Context, db *store.DB, home string, project store.Project, cfg config.Config, snapshot herdr.Snapshot, lock *os.File) error {
-	recovered, err := os.ReadFile(lock.Name())
-	if err != nil {
-		return err
+// awaitRecovery lets the daemon finish restoring the Workers, so that the
+// instructions show them as they are and the Lead does not relaunch them too.
+func awaitRecovery(ctx context.Context, db *store.DB, home string, project store.Project, server string) {
+	deadline := time.Now().Add(recoveryWait)
+	for time.Now().Before(deadline) && ctx.Err() == nil && daemon.Running(home) > 0 {
+		recovered, _ := os.ReadFile(recoveryPath(home, project.Name))
+		tasks, err := db.LiveTasks(ctx, project.ID)
+		if strings.HasPrefix(string(recovered), server+" ") || err != nil || len(tasks) == 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	if snapshot.ServerStartedAt == "" || string(recovered) == snapshot.ServerStartedAt {
-		return nil
-	}
-	if _, err := s.reconcileProject(ctx, db, project, cfg, true); err != nil {
-		return herdrError(err)
-	}
-	if err := s.restoreWorkers(ctx, db, home, project, cfg, snapshot); err != nil {
-		return err
-	}
-	if err := lock.Truncate(0); err != nil {
-		return err
-	}
-	_, err = lock.WriteAt([]byte(snapshot.ServerStartedAt), 0)
-	return err
 }
 
 // checkRepositories asks every git server at once whether it answers. Starting

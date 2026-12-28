@@ -62,6 +62,12 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 	}
 	defer lock.Close()
 	daemonProcess = true
+	// A stop recorded in this boot is over; one from an earlier boot still tells
+	// recoverWorkers how that boot ended.
+	cleanStop := filepath.Join(home, cleanStopFile)
+	if stopped, _ := os.ReadFile(cleanStop); string(stopped) == store.BootID() {
+		_ = os.Remove(cleanStop)
+	}
 	runCtx, stop := signal.NotifyContext(ctx.Context, syscall.SIGTERM, syscall.SIGINT)
 	db, _, err := s.openDB()
 	if err != nil {
@@ -189,6 +195,11 @@ func (s *Service) runDaemon(ctx *axi.Context, args []string) error {
 		}
 		return up, nil
 	}, logf)
+	if err == nil {
+		if stopErr := os.WriteFile(cleanStop, []byte(store.BootID()), 0o600); stopErr != nil {
+			logf("record the clean stop: %v", stopErr)
+		}
+	}
 	passes.Wait()
 	stop()
 	<-updateRefreshDone
@@ -217,6 +228,20 @@ func (s *Service) startDaemon(ctx context.Context, db *store.DB) error {
 		return err
 	}
 	return daemon.Start(ctx, home, executablePath)
+}
+
+// startDaemonForHerdr is the startup hook of the Herdr plugin. Every Herdr
+// session of the User runs it, so only one that holds a Lead pane counts.
+func (s *Service) startDaemonForHerdr(ctx context.Context, db *store.DB) error {
+	projects, err := db.Projects(ctx)
+	if err != nil || !slices.ContainsFunc(projects, projectUp) {
+		return err
+	}
+	snapshot, err := s.snapshot(ctx)
+	if err != nil || !slices.ContainsFunc(projects, func(project store.Project) bool { return projectUp(project) && holdsLeadPane(snapshot, project) }) {
+		return err
+	}
+	return s.startDaemon(ctx, db)
 }
 
 // startDaemonAfterSetup runs when setup installs, as `posse update` does

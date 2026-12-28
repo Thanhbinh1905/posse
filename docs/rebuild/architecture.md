@@ -150,7 +150,7 @@ The event set:
 | `exit` | `SessionEnd` with `reason` | `SessionEnd` hook | `session_shutdown` with `reason` | `server.instance.disposed` |
 | `skill` | `PostToolUse`, tool `Skill`, or `Read` of a `SKILL.md` | `PostToolUse` whose command reads a `SKILL.md` | `tool_call` reading a `SKILL.md` | `tool.execute.after`, tool `skill` or a read of a `SKILL.md` |
 
-Herdr reports liveness only: its plugin sends `pane.exited`, `pane.closed` and `workspace.closed` to `posse _event herdr`, which records `pane_exit`. Posse stops subscribing to `pane.agent_status_changed` and `pane.focused`. The Lead fallback of section 5 reads focus with one `herdr pane get` call when it needs it.
+Herdr reports liveness only: its plugin sends `pane.exited`, `pane.closed` and `workspace.closed` to `posse _event herdr`, which records `pane_exit`, and its `startup` hook starts the daemon (section 5). Posse stops subscribing to `pane.agent_status_changed` and `pane.focused`. The Lead fallback of section 5 reads focus with one `herdr pane get` call when it needs it.
 
 **Verification on this machine (2026-12-11).**
 
@@ -240,7 +240,7 @@ An action that fails three times ends `failed` and raises one `posse_error` Noti
 **Decision: one daemon per Posse home.** A machine runs one production home, so this is one daemon per machine.
 
 - `posse _daemon` takes an exclusive `flock` on `<home>/daemon.lock` and exits at once if another daemon holds it.
-- Only `posse up` and `posse update` start it. They run `systemd-run --user --unit posse-daemon-<sha(home)[:12]> -p Restart=on-failure -p RestartSec=5s posse _daemon`. No other command starts it, so #1613's revival race has no actor.
+- Only `posse up`, `posse update` and the startup hook of the Herdr plugin start it. The hook runs in every Herdr session, so it starts the daemon only when a Project is up and that session holds its Lead pane. They run `systemd-run --user --unit posse-daemon-<sha(home)[:12]> -p Restart=on-failure -p RestartSec=5s posse _daemon`. No other command starts it, and each start waits for the daemon lock, so #1613's revival race has no actor.
 - The daemon exits 0 when no Project is up. `Restart=on-failure` does not restart a clean exit, so a stopped home stays stopped.
 - `posse down` marks the Project down *before* it stops anything.
 - Tests run `posse _daemon --foreground` in-process and never create a systemd unit (t1457 counted 158 test units on the User's manager).
@@ -289,6 +289,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | `pr_checks_failed` | a required check fails on a PR head | PR, head |
 | `pr_review_comments` | new review comments on a PR | PR, last comment timestamp and IDs at that timestamp |
 | `pr_closed` | a PR closes unmerged outside Posse | PR |
+| `recovery` | the daemon restored Workers after a restart (section 8) | none: raised once per Herdr server |
 | `posse_error` | a daemon step fails 3 times in a row (`gh` auth, fetch, disk, action) | step, first failure id |
 | `sync_lock_held` | Project sync skips a repository lock continuously for 1 min | lock file and first skip time |
 
@@ -403,7 +404,16 @@ The daemon also removes Task directories with no matching Task row and removes t
 Other cases go elsewhere:
 
 - **Quota.** A `usage_limit` event relaunches on the Profile's `fallback` through a `relaunch` action, in the same Sandbox. The `task_quota` Notice reports it. Without a fallback, only the Notice is raised, and the Lead chooses with `posse relaunch --profile`. While a Pi or OpenCode turn is open, both wait for its end, or for `stall_after` without an event, because the harness may still retry. An OpenCode retry planned later than `stall_after` is not waited for. Both also wait up to 10 minutes for another command on the Task. After that, the Notice names the command, and only the Lead can start the fallback.
-- **Recovery.** The Lead setup (section 10) relaunches the active Tasks of its Project that a Herdr restart stopped, one `relaunch` action each and once per Herdr server. Relaunch keeps the reusable pane shell and stops old Worker processes in the Task scope or carrying the Task's unique `POSSE_TASK_ID` marker. Without a systemd user manager, detached processes that clear the marker may survive because Posse cannot identify them safely. A failed relaunch raises `task_exited`. Nothing asks.
+- **Recovery.** The daemon relaunches the active Tasks that a Herdr or machine restart stopped, one `relaunch` action each and once per Herdr server. `projects/<project>/recovered` names the last server and boot id it served. It waits until that server shows the Lead pane, and it leaves Workers that survived a live handoff running. One `recovery` Notice states the cause, its time, and each Worker that runs again or did not start:
+
+  | Boot id | Herdr server | Clean daemon stop recorded in `daemon-stopped` | Cause |
+  |---|---|---|---|
+  | changed | new | yes | Machine restarted |
+  | changed | new | no | Machine lost power or crashed |
+  | same | new | any | Herdr restarted |
+  | same | same | any | none: nothing is relaunched |
+
+  A failed relaunch is not retried. Without `/proc`, such as on macOS, Posse cannot tell Herdr servers apart and relaunches nothing. Relaunch keeps the reusable pane shell and stops old Worker processes in the Task scope or carrying the Task's unique `POSSE_TASK_ID` marker. Without a systemd user manager, detached processes that clear the marker may survive because Posse cannot identify them safely. Nothing asks.
 - **Orphan.** When a merged Task has commits beyond the merged head or uncommitted changes, its close stops at step 1 and raises a `discard` Decision that lists them. The Lead starts a new Task from the branch, or the User approves the discard.
 - **Removed kinds.** `review_cap`, `review`, `review_dispute` and `greenhouse_coverage` go with W1. Dependency waits no longer need a Decision. `worker_exited` and `pr_closed` become Notices. `teardown_dependants` goes with dependency waits.
 
@@ -531,11 +541,11 @@ Every agent-facing command prints TOON only. Human output exists only on `up`, `
 - **One Lead.** The setup holds the Lead lock, and one transaction writes the pane, workspace, session and takeover quote. Two agents that run it together leave one Lead and one observer.
 - **Read-only.** The CLI refuses every changing command from an agent that is not the Lead. The instructions only explain it.
 - **Takeover.** `--replace --quote "<User's words>"` stops the running Lead and records the quote. A User who types `posse up --replace` in a shell approves with that command: it needs no quote, it covers the Lead that runs at that moment, and it works once. The `lead_takeover` event marks it `approval: typed_command`, and a quote `approval: user_words`. Posse refuses the command without a quote when an agent runs it, or when it cannot tell.
-- **After a Herdr restart.** The Lead's pane label or recorded session identifies the reopened agent, so a new pane id does not matter. The lock file names the last Herdr server whose Workers were relaunched, so a rerun relaunches nothing. Other Projects are untouched.
+- **After a Herdr restart.** The Lead's pane label or recorded session identifies the reopened agent, so a new pane id does not matter. The lock file names the Herdr server of the last setup. The daemon relaunches the Workers (section 8); a setup waits up to a minute for it.
 - **After a pane move.** Herdr gives a moved pane a new id, while its processes keep the old `HERDR_PANE_ID`. Posse finds the caller's pane by the pane shell that the process descends from, so a moved Lead or Worker keeps its role and another agent that names its pane id gains nothing. A moved Lead may share a workspace with another Project's Lead.
 - **Down and parked.** Only a `posse up` run after `posse down` or parking reopens the Project. A Project whose folder is gone is parked once no Worker is active, and `posse` shows that the folder is gone.
 
-This replaces the User-only restore of ADR 0035: an agent in the Project restores it, and the daemon still never does.
+This replaces the User-only restore of ADR 0035: an agent in the Project restores the Lead, and the daemon restores the Workers.
 
 **Lead instructions outline (1,000 words or fewer).** One file, `internal/project/assets/lead.md`, replaces the composed text of `lead_instructions.go` (about 3,400 words today):
 
