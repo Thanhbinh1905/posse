@@ -54,7 +54,7 @@ Projects share the global config. `posse config set` and `posse config unset` re
 
 Task types are `change`, `research`, and `review`.
 
-Research Tasks start from local Git refs, even when origin is reachable. `posse start` warns that it did not check origin. Update the local checkout first if the Research Task needs newer commits.
+Research Tasks without `after:` prerequisites use local Git refs without checking origin. Update the local checkout first if the Task needs newer commits. Research Tasks with `after:` prerequisites fetch each prerequisite branch from origin. If origin is unreachable or is not configured, they use local refs and show a warning.
 
 Delivery modes are:
 
