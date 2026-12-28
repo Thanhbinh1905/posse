@@ -125,8 +125,7 @@ func (s *Service) configSet(ctx *axi.Context, args []string) error {
 	}); err != nil {
 		return err
 	}
-	result := axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "setting", Value: key}, {Key: "value", Value: value}}
-	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse config show --effective` to inspect merged settings"}}))
+	return printConfigChange(ctx, db, home, projectName, axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "setting", Value: key}, {Key: "value", Value: value}})
 }
 
 func (s *Service) configUnset(ctx *axi.Context, args []string) error {
@@ -165,7 +164,28 @@ func (s *Service) configUnset(ctx *axi.Context, args []string) error {
 	}); err != nil {
 		return err
 	}
-	return ctx.Print(axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "unset", Value: key}, {Key: "help", Value: []any{"Run `posse config show --effective` to inspect merged settings"}}})
+	return printConfigChange(ctx, db, home, projectName, axi.Object{{Key: "scope", Value: configScope(projectName)}, {Key: "unset", Value: key}})
+}
+
+func printConfigChange(ctx *axi.Context, db *store.DB, home, scope string, result axi.Object) error {
+	projects, _ := db.Projects(ctx.Context)
+	var warnings []string
+	for _, project := range projects {
+		cfg, _ := config.LoadReadOnly(home, project.Name)
+		targets, _ := projectTargets(ctx.Context, db, project)
+		for _, target := range targets {
+			if project.Kind != store.ProjectKindWorkspace || scope != "" && scope != project.Name || memberMergeMode(cfg, target.Name, originHost(ctx.Context, target.Root)) != "greenhouse" || originHost(ctx.Context, target.Root) == "" {
+				continue
+			}
+			if refusal, ok := errors.AsType[*cli.Error](requireGreenhouseMember(ctx.Context, cfg, target)); ok {
+				warnings = append(warnings, refusal.Message+". "+refusal.Help[0])
+			}
+		}
+	}
+	if warnings != nil {
+		result = append(result, axi.Field{Key: "warnings", Value: warnings})
+	}
+	return ctx.Print(append(result, axi.Field{Key: "help", Value: []any{"Run `posse config show --effective` to inspect merged settings"}}))
 }
 
 func (s *Service) configApprovalProject(ctx context.Context, db *store.DB, key, projectName, quote string) (int64, error) {
