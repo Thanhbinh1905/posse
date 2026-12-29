@@ -46,16 +46,17 @@ func updateExistingPullRequest(ctx context.Context, db *store.DB, intent store.A
 	if err = errors.Join(err, publishedErr); err != nil {
 		return "", false, "", err
 	}
+	notice := ""
 	if published {
+		notice = fmt.Sprintf("PR/MR title kept: %q; the Task title is %q. If the kept title no longer describes the change, edit it on the PR/MR; later publishes keep the edit. ", currentTitle, title)
 		title = currentTitle
 	}
 	body, marked := replaceManagedPublishBody(currentBody, body)
-	bodyNotice := ""
 	if !marked {
-		bodyNotice = "PR/MR body was not updated because this PR/MR body has no valid Posse markers. To enable updates, keep one " + publishBodyStart + " before one " + publishBodyEnd + " around the text Posse may replace."
+		notice += "PR/MR body was not updated because this PR/MR body has no valid Posse markers. To enable updates, keep one " + publishBodyStart + " before one " + publishBodyEnd + " around the text Posse may replace."
 	}
 	if currentTitle == title && (!marked || currentBody == body) {
-		return prURL, false, bodyNotice, nil
+		return prURL, false, strings.TrimSpace(notice), nil
 	}
 	args := []string{"pr", "edit", prURL, "--title", title}
 	if marked {
@@ -76,7 +77,7 @@ func updateExistingPullRequest(ctx context.Context, db *store.DB, intent store.A
 	if _, err := runOutputStep(ctx, db, intent, "pr.update", forge.Root, cliName, args...); err != nil {
 		return "", false, "", cli.Fail("gh_failed", "could not update existing PR/MR: "+err.Error(), forgeLoginFix(forge)).WithRetry(true)
 	}
-	return prURL, false, bodyNotice, nil
+	return prURL, false, strings.TrimSpace(notice), nil
 }
 
 func replaceManagedPublishBody(current, desired string) (string, bool) {

@@ -238,7 +238,7 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 	}
 	// Saved after every done check, and undone if the done is not recorded.
 	undoSave := func() error { return nil }
-	if verb == "done" && task.Type != "change" && len(files) > 0 {
+	if verb == "done" && len(files) > 0 {
 		if undoSave, err = saveExplicitAttachments(task, home, project, files); err != nil {
 			return cli.Fail("usage", err.Error())
 		}
