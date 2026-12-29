@@ -291,8 +291,16 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 			noCI = noCI || decodeChecks(observation.Checks).NoCI
 			ready = true
 		}
-		if !ready || requireNoChangesRequested(ctx, db, task) != nil {
+		if !ready {
 			continue
+		}
+		if err := requireNoChangesRequested(ctx, db, task); cli.Is(err, "merge_review_blocks") {
+			if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_stuck", Summary: task.Title + " cannot merge: " + err.Error(), DataJSON: "{}", CreatedAt: currentTime()}, "review_blocks:"+key); err != nil {
+				return err
+			}
+			continue
+		} else if err != nil {
+			return err
 		}
 		readySummary := task.Title + " is ready to merge " + shortHeads(heads)
 		if noCI {
