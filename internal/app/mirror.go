@@ -74,11 +74,13 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		return "", err
 	}
 	defer lock.Close()
+	origin, originErr := gitOutput(ctx, repo.Root, "remote", "get-url", "origin")
+	if originErr != nil {
+		origin = repo.Root
+	} else if repo.OriginHost == "local" && !strings.Contains(origin, "://") && !filepath.IsAbs(origin) {
+		origin = filepath.Join(repo.Root, origin)
+	}
 	if _, err := os.Stat(filepath.Join(mirror, "HEAD")); os.IsNotExist(err) {
-		origin, err := gitOutput(ctx, repo.Root, "remote", "get-url", "origin")
-		if err != nil {
-			origin = repo.Root
-		}
 		staging := mirror + ".new"
 		_ = os.RemoveAll(staging)
 		source := origin
@@ -89,12 +91,6 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 			return "", err
 		}
 		if localOnly {
-			if repo.OriginHost == "local" && !strings.Contains(origin, "://") && !filepath.IsAbs(origin) {
-				origin = filepath.Join(repo.Root, origin)
-			}
-			if _, err := gitOutput(ctx, staging, "remote", "set-url", "origin", origin); err != nil {
-				return "", err
-			}
 			if _, err := gitFetch(ctx, staging, repo.Root, "+refs/remotes/origin/*:refs/remotes/origin/*"); err != nil {
 				return "", err
 			}
@@ -108,6 +104,10 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		if err := os.Rename(staging, mirror); err != nil {
 			return "", err
 		}
+	}
+	// The Project's origin can be added or changed after the mirror was cloned.
+	if _, err := gitOutput(ctx, mirror, "remote", "set-url", "origin", origin); err != nil {
+		return "", err
 	}
 	for _, key := range []string{"user.name", "user.email", "user.signingkey", "commit.gpgsign"} {
 		if value, err := gitOutput(ctx, repo.Root, "config", "--get", key); err == nil {
