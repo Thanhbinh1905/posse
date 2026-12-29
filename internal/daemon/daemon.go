@@ -176,7 +176,7 @@ func environment(parent []string, home string) []string {
 // changed file ends the loop with an error so systemd restarts the unit.
 func Run(ctx context.Context, home string, changed func() bool, pass func(ctx context.Context, requested bool) (bool, error), logf func(string, ...any)) error {
 	request := filepath.Join(home, passRequest)
-	served := readToken(request)
+	served := readToken(filepath.Join(home, passDone))
 	var next time.Time
 	for !changed() {
 		token := readToken(request)
