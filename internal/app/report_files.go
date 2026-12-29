@@ -50,9 +50,9 @@ func safeAttachmentDestination(root, path string) error {
 	return nil
 }
 
-const explicitAttachmentMaxBytes = 10 << 20
+const explicitAttachmentMaxBytes = 32 << 20
 
-func saveExplicitAttachments(task store.Task, home string, project store.Project, supplied []string) ([]string, error) {
+func saveExplicitAttachments(task store.Task, home string, project store.Project, supplied []string) (undo func() error, err error) {
 	worktree, err := filepath.EvalSymlinks(task.WorktreePath)
 	if err != nil {
 		return nil, err
@@ -63,8 +63,8 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 	}
 	destination := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
 	type attachmentCopy struct {
-		target   string
-		contents []byte
+		target             string
+		contents, previous []byte
 	}
 	var copies []attachmentCopy
 	var totalBytes int64
@@ -130,15 +130,21 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			if err != nil {
 				return err
 			}
-			if saved, err := os.ReadFile(target); err == nil && bytes.Equal(saved, contents) {
-				return nil
-			}
-			if _, err := os.Lstat(target); err == nil {
-				return fmt.Errorf("attachment %q conflicts with an existing saved file", name)
+			var previous []byte
+			if saved, err := os.Lstat(target); err == nil {
+				if !saved.Mode().IsRegular() {
+					return fmt.Errorf("attachment %q conflicts with an existing saved file", name)
+				}
+				if previous, err = os.ReadFile(target); err != nil {
+					return err
+				}
+				if bytes.Equal(previous, contents) {
+					return nil
+				}
 			} else if !os.IsNotExist(err) {
 				return err
 			}
-			copies = append(copies, attachmentCopy{target: target, contents: contents})
+			copies = append(copies, attachmentCopy{target, contents, previous})
 			targets[target] = true
 			return nil
 		})
@@ -146,23 +152,24 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			return nil, err
 		}
 	}
-	var written []string
+	var written []attachmentCopy
+	undo = func() (err error) {
+		for _, copy := range written {
+			if copy.previous == nil {
+				err = errors.Join(err, os.Remove(copy.target))
+			} else {
+				err = errors.Join(err, writeFile(copy.target, copy.previous))
+			}
+		}
+		return err
+	}
 	for _, copy := range copies {
 		if err := writeFile(copy.target, copy.contents); err != nil {
-			return nil, errors.Join(err, removeFiles(written))
+			return nil, errors.Join(err, undo())
 		}
-		written = append(written, copy.target)
+		written = append(written, copy)
 	}
-	return written, nil
-}
-
-func removeFiles(paths []string) (err error) {
-	for _, path := range paths {
-		if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
-			err = errors.Join(err, removeErr)
-		}
-	}
-	return err
+	return undo, nil
 }
 
 func walkReportFiles(root string, visit func(path, relative string) error) error {

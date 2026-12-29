@@ -43,7 +43,7 @@ func TestExplicitAttachmentRejectsNestedGitMetadata(t *testing.T) {
 	}
 }
 
-func TestExplicitAttachmentFromScratchRejectsEscapesAndCollisions(t *testing.T) {
+func TestExplicitAttachmentFromScratchRejectsEscapes(t *testing.T) {
 	home := t.TempDir()
 	project := store.Project{Name: "shop"}
 	task := store.Task{Seq: 1, WorktreePath: filepath.Join(t.TempDir(), "worktree")}
@@ -53,22 +53,6 @@ func TestExplicitAttachmentFromScratchRejectsEscapesAndCollisions(t *testing.T) 
 	scratch, err := ensureTaskScratch(home, project, task)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(scratch, "same.txt"), []byte("source"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	destination := filepath.Join(home, "projects", project.Name, "tasks", "t1", "scratch", "same.txt")
-	if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(destination, []byte("saved"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := saveExplicitAttachment(task, home, project, filepath.Join(scratch, "same.txt")); err == nil || !strings.Contains(err.Error(), "conflicts") {
-		t.Fatalf("attachment collision error = %v", err)
-	}
-	if got, err := os.ReadFile(destination); err != nil || string(got) != "saved" {
-		t.Fatalf("collision changed saved evidence: %q, %v", got, err)
 	}
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
