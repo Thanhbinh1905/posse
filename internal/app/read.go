@@ -15,6 +15,7 @@ import (
 
 	"github.com/thanhbinh1905/posse/internal/atomicfile"
 	"github.com/thanhbinh1905/posse/internal/axi"
+	"github.com/thanhbinh1905/posse/internal/cli"
 	"github.com/thanhbinh1905/posse/internal/config"
 	"github.com/thanhbinh1905/posse/internal/herdr"
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -909,8 +910,14 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 				view["unknown_facts"] = []string{"base_unknown"}
 			}
 		}
+		blocked := requireNoChangesRequested(ctx.Context, db, task)
+		if blocked != nil && !cli.Is(blocked, "merge_review_blocks") {
+			return blocked
+		}
 		if noChange {
 			help = append(help, "Run `posse close "+commandName+"` to finish this Task; it has no change to deliver")
+		} else if blocked != nil {
+			view["merge_blocked"] = blocked.Error()
 		} else {
 			help = append(help, "Run `posse merge "+commandName+"` to record the merge head and check delivery readiness")
 		}

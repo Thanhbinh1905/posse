@@ -72,7 +72,7 @@ func requireNoChangesRequested(ctx context.Context, db *store.DB, task store.Tas
 	}
 	for _, verdict := range verdicts {
 		if verdict.Verdict == store.ReviewChangesRequested {
-			return cli.Fail("merge_review_blocks", "")
+			return cli.Fail("merge_review_blocks", fmt.Sprintf("Review %s requested changes and Merge needs a later pass; fix any open finding, then start a new Review Task with `review_of: %s`", noticeTaskID(ctx, db, task.ProjectID, verdict.TaskID), taskIDString(task.Seq)))
 		}
 		if verdict.Verdict == store.ReviewPass {
 			break
