@@ -236,17 +236,16 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 		data["facts"] = facts
 		declaration.Summary = note + " [" + strings.Join(facts, ", ") + "]"
 	}
-	// Saved after every done check, and removed if the done is not recorded, so
-	// the repeat can supply edited files.
-	var saved []string
+	// Saved after every done check, and undone if the done is not recorded.
+	undoSave := func() error { return nil }
 	if verb == "done" && task.Type != "change" && len(files) > 0 {
-		if saved, err = saveExplicitAttachments(task, home, project, files); err != nil {
+		if undoSave, err = saveExplicitAttachments(task, home, project, files); err != nil {
 			return cli.Fail("usage", err.Error())
 		}
 	}
 	declaration.LeaseBefore = leaseBefore
 	if _, err := db.Declare(ctx.Context, task, declaration); err != nil {
-		return signalFailure(ctx, task, verb, errors.Join(err, removeFiles(saved)))
+		return signalFailure(ctx, task, verb, errors.Join(err, undoSave()))
 	}
 	result := axi.Object{{Key: "task", Value: taskIDString(task.Seq)}, {Key: "signal", Value: verb}}
 	if len(facts) > 0 {
