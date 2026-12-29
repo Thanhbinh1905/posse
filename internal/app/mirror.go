@@ -54,6 +54,41 @@ func (s *Service) syncTaskRepositories(ctx context.Context, db *store.DB, projec
 	return err
 }
 
+func resolveLocalOrigin(root, remote string) string {
+	if remoteOriginHost(remote) == "local" && !strings.Contains(remote, "://") && !filepath.IsAbs(remote) {
+		return filepath.Join(root, remote)
+	}
+	return remote
+}
+
+func mirrorOriginURL(ctx context.Context, repo repoTarget) string {
+	origin, err := gitOutput(ctx, repo.Root, "remote", "get-url", "origin")
+	if err != nil || origin == "" {
+		return repo.Root
+	}
+	return resolveLocalOrigin(repo.Root, origin)
+}
+
+func syncMirrorOrigin(ctx context.Context, repo repoTarget, mirror, origin string) error {
+	if current, err := gitOutput(ctx, mirror, "config", "--get", "remote.origin.url"); err != nil || current != origin {
+		if _, err := gitOutput(ctx, mirror, "config", "--replace-all", "remote.origin.url", origin); err != nil {
+			return err
+		}
+	}
+	if pushURL, err := gitOutput(ctx, repo.Root, "remote", "get-url", "--push", "origin"); err == nil && pushURL != "" {
+		if pushURL = resolveLocalOrigin(repo.Root, pushURL); pushURL != origin {
+			if current, err := gitOutput(ctx, mirror, "config", "--get", "remote.origin.pushurl"); err != nil || current != pushURL {
+				if _, err := gitOutput(ctx, mirror, "config", "--replace-all", "remote.origin.pushurl", pushURL); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	_, _ = gitOutput(ctx, mirror, "config", "--unset-all", "remote.origin.pushurl")
+	return nil
+}
+
 func ensureRepositoryMirror(ctx context.Context, home string, project store.Project, repo repoTarget, target string, localOnlyOption ...bool) (string, error) {
 	localOnly := len(localOnlyOption) > 0 && localOnlyOption[0]
 	cfg, err := config.Load(home, project.Name)
@@ -74,12 +109,7 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 		return "", err
 	}
 	defer lock.Close()
-	origin, originErr := gitOutput(ctx, repo.Root, "remote", "get-url", "origin")
-	if originErr != nil {
-		origin = repo.Root
-	} else if repo.OriginHost == "local" && !strings.Contains(origin, "://") && !filepath.IsAbs(origin) {
-		origin = filepath.Join(repo.Root, origin)
-	}
+	origin := mirrorOriginURL(ctx, repo)
 	if _, err := os.Stat(filepath.Join(mirror, "HEAD")); os.IsNotExist(err) {
 		staging := mirror + ".new"
 		_ = os.RemoveAll(staging)
@@ -91,6 +121,9 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 			return "", err
 		}
 		if localOnly {
+			if err := syncMirrorOrigin(ctx, repo, staging, origin); err != nil {
+				return "", err
+			}
 			if _, err := gitFetch(ctx, staging, repo.Root, "+refs/remotes/origin/*:refs/remotes/origin/*"); err != nil {
 				return "", err
 			}
@@ -105,8 +138,8 @@ func ensureRepositoryMirror(ctx context.Context, home string, project store.Proj
 			return "", err
 		}
 	}
-	// The Project's origin can be added or changed after the mirror was cloned.
-	if _, err := gitOutput(ctx, mirror, "remote", "set-url", "origin", origin); err != nil {
+	// The Project's origin or pushurl can be added or changed after the mirror was cloned.
+	if err := syncMirrorOrigin(ctx, repo, mirror, origin); err != nil {
 		return "", err
 	}
 	for _, key := range []string{"user.name", "user.email", "user.signingkey", "commit.gpgsign"} {

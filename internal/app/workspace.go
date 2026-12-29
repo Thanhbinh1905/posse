@@ -163,6 +163,10 @@ func originHost(ctx context.Context, root string) string {
 	if err != nil || remote == "" {
 		return ""
 	}
+	return remoteOriginHost(remote)
+}
+
+func remoteOriginHost(remote string) string {
 	if strings.Contains(remote, "://") {
 		if parsed, parseErr := url.Parse(remote); parseErr == nil && parsed.Hostname() != "" {
 			return parsed.Hostname()

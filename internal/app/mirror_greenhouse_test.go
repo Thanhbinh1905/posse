@@ -66,3 +66,19 @@ func TestGreenhouseMigrationRemovesPosseMirrorHook(t *testing.T) {
 		t.Fatalf("Greenhouse mirror removed the foreign hook: %v", err)
 	}
 }
+
+func TestEnsureRepositoryMirrorRefreshesOrigin(t *testing.T) {
+	f, ctx := newStartFixture(t), context.Background()
+	mirror, err := ensureRepositoryMirror(ctx, f.home, f.project, projectRepoTarget(f.project), f.project.DefaultBranch)
+	remote, other := filepath.Join(filepath.Dir(f.repo), "remote.git"), filepath.Join(filepath.Dir(f.repo), "other.git")
+	gitTest(t, f.repo, "clone", "--bare", f.repo, remote)
+	gitTest(t, f.repo, "clone", "--bare", f.repo, other)
+	for i, step := range [][]string{{"remote", "add", "origin", "../remote.git", remote, remote}, {"remote", "set-url", "--push", "origin", "../other.git", other, "origin"}, {"remote", "remove", "origin", f.repo, "origin"}} {
+		gitTest(t, f.repo, step[:len(step)-2]...)
+		stale := publishRemote(ctx, f.repo, mirror)
+		_, err2 := ensureRepositoryMirror(ctx, f.home, f.project, projectRepoTarget(f.project), f.project.DefaultBranch)
+		if got, err3 := gitOutput(ctx, mirror, "remote", "get-url", "--push", "origin"); err != nil || err2 != nil || err3 != nil || stale != step[len(step)-1] || got != step[len(step)-2] {
+			t.Fatalf("step %d stale=%q push=%q want=%q/%q errs=%v/%v/%v", i, stale, got, step[len(step)-1], step[len(step)-2], err, err2, err3)
+		}
+	}
+}
