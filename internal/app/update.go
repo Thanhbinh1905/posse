@@ -106,16 +106,16 @@ func (s *Service) currentVersion() string {
 	return "dev"
 }
 
-func (s *Service) releaseIncludesBuild(ctx context.Context, tag string) (bool, error) {
+func (s *Service) compareReleaseToBuild(ctx context.Context, tag string) (string, error) {
 	if s.BuildRevision == "" {
-		return false, fmt.Errorf("dev build commit is unavailable")
+		return "", fmt.Errorf("dev build commit is unavailable")
 	}
 	endpoint := strings.TrimSuffix(s.releaseEndpoint(), "/releases") + "/compare/" + s.BuildRevision + "..." + tag
 	var comparison githubCommitComparison
 	if err := s.getGitHub(ctx, endpoint, "GitHub commit comparison", &comparison); err != nil {
-		return false, err
+		return "", err
 	}
-	return comparison.Status == "identical" || comparison.Status == "ahead", nil
+	return comparison.Status, nil
 }
 func (s *Service) readUpdateCache() (updateCache, bool) {
 	home, err := s.homePath()
@@ -225,11 +225,20 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 	}
 	devBuild := s.currentVersion() == "dev"
 	if devBuild {
-		includesBuild, err := s.releaseIncludesBuild(ctx.Context, release.Tag)
+		status, err := s.compareReleaseToBuild(ctx.Context, release.Tag)
 		if err != nil {
 			return cli.Fail("update_failed", "could not verify the release commit: "+err.Error(), "Retry `posse update` when GitHub is reachable").WithRetry(true)
 		}
-		if !includesBuild {
+		// "behind" means the build descends from the release.
+		if status == "behind" && tag == "" {
+			message := fmt.Sprintf("dev build %.12s is newer than the latest release %s; nothing to install", s.BuildRevision, release.Tag)
+			if ctx.Human {
+				_, err = fmt.Fprintln(ctx.Out, message)
+				return err
+			}
+			return ctx.PrintWithoutHelp(axi.Object{{Key: "update", Value: message}})
+		}
+		if status != "identical" && status != "ahead" {
 			return cli.Fail("update_failed", fmt.Sprintf("release %s does not include dev build commit %s", release.Tag, s.BuildRevision), "Choose a release built from this commit or a later commit")
 		}
 	}

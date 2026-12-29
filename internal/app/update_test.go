@@ -400,8 +400,8 @@ func TestUpdateDevBuildFollowsReleaseComparison(t *testing.T) {
 		t.Fatalf("descendant dev update did not proceed to release validation: code=%d output=%s", code, output)
 	}
 	code, output = run("behind")
-	if code != 1 || !strings.Contains(output, "release v0.2.0 does not include dev build commit "+revision) {
-		t.Fatalf("older release was not refused: code=%d output=%s", code, output)
+	if divergedCode, refusal := run("diverged"); code != 0 || !strings.Contains(output, "is newer than the latest release v0.2.0") || divergedCode != 1 || !strings.Contains(refusal, "release v0.2.0 does not include dev build commit "+revision) {
+		t.Fatalf("ahead build not reported or diverged build not refused: code=%d output=%s refusal=%s", code, output, refusal)
 	}
 }
 

@@ -82,9 +82,9 @@ func (s *Service) offerUpUpdate(ctx *axi.Context, args []string) (bool, error) {
 			return false, nil
 		}
 		compareCtx, cancel := context.WithTimeout(ctx.Context, time.Second)
-		includes, err := s.releaseIncludesBuild(compareCtx, release.Tag)
+		status, err := s.compareReleaseToBuild(compareCtx, release.Tag)
 		cancel()
-		if err != nil || !includes {
+		if err != nil || status != "identical" && status != "ahead" {
 			return false, nil
 		}
 	}
