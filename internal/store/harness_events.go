@@ -30,7 +30,8 @@ func OpenEventStore(home string) (*DB, error) {
 func (db *DB) DropUnreadPayloads(ctx context.Context) error {
 	const kept = `CASE WHEN json_valid(data_json) THEN json_patch('{}',json_object(
  'session_id',CASE WHEN source='codex' AND task_id IS NULL THEN json_extract(data_json,'$.session_id') END,
- 'skill',CASE WHEN kind='skill' THEN json_extract(data_json,'$.skill') END)) ELSE '{}' END`
+ 'skill',CASE WHEN kind='skill' THEN json_extract(data_json,'$.skill') END,
+ 'screen',CASE WHEN kind='approval_wait' THEN json_extract(data_json,'$.screen') END)) ELSE '{}' END`
 	var last int64
 	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&last); err != nil {
 		return err
