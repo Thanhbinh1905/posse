@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/thanhbinh1905/posse/internal/store"
@@ -99,6 +100,33 @@ func removeTaskScratch(home string, project store.Project, task store.Task) erro
 	_ = os.Remove(filepath.Dir(filepath.Dir(path)))
 	return nil
 }
+
+func scratchLeftovers(scratch string) string {
+	entries, err := os.ReadDir(scratch)
+	if err != nil {
+		return ""
+	}
+	var files, directories []string
+	for _, entry := range entries {
+		switch name := entry.Name(); {
+		case strings.HasPrefix(name, "."), strings.HasPrefix(name, "zsh"), name == "chrome-devtools-axi", name == "google-chrome":
+		case entry.IsDir():
+			directories = append(directories, strconv.Quote(name+"/"))
+		default:
+			files = append(files, strconv.Quote(name))
+		}
+	}
+	names := append(files, directories...)
+	if len(names) == 0 {
+		return ""
+	}
+	if more := len(names) - maxScratchLeftovers; more > 0 {
+		names = append(names[:maxScratchLeftovers], fmt.Sprintf("and %d more", more))
+	}
+	return "\nAn earlier run left these in Task scratch `" + scratch + "`; check them before repeating work: " + strings.Join(names, ", ") + ".\n"
+}
+
+const maxScratchLeftovers = 50
 
 func exportTaskScratch(ctx context.Context, s *Service, paneID, scratch, taskMarker, projectName, taskID string) error {
 	if paneID == "" || scratch == "" || taskMarker == "" {

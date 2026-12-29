@@ -1146,7 +1146,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 			work += " This publication-bound Report must remain complete and reproducible. Posse seals the Report and every saved attachment into an immutable digest at Teardown. The Lead cannot treat a done Signal, Notice acknowledgement or `autonomy.review` as User acceptance. Only the User accepts this exact digest after a current independent Report review."
 		}
 	}
-	isolation := "Run any Herdr or posse experiment against an isolated Herdr server and a POSSE_HOME under a temp dir (unset every HERDR_* variable, then point XDG_CONFIG_HOME and POSSE_HOME there); never touch panes, tabs or workspaces you did not create. Never touch the User's session (`systemctl --user`, `loginctl`)."
+	isolation := "Run any Herdr or posse experiment against an isolated Herdr server and a POSSE_HOME under a temp dir (unset every HERDR_* variable, then point XDG_CONFIG_HOME and POSSE_HOME there); never touch panes, tabs or workspaces you did not create. Never touch the User's session (`systemctl --user`, `loginctl`). If a Chrome you start yourself aborts with a sandbox error, pass `--no-sandbox`: the Worker Sandbox denies Chrome its own."
 	workerCache := workerGoBuildCachePath(home)
 	temporaryFiles := fmt.Sprintf("Use the Posse-owned Task scratch directory `%s` for every temporary file, repro fixture, test home and Task-specific cache. Posse exports `TMPDIR`, `GOTMPDIR`, `TMP` and `TEMP` to this directory. Do not write temporary data to `/tmp` or the Sandbox. Do not delete scratch files; Posse removes them at teardown. When a delete is really needed, run it as its own plain `rm` with a literal path, not inside `sh -c` or a shell function. Avoid globs, shell-expanded targets and other shell commands whose target cannot be resolved statically; Claude Code stops at a dialog for all of these even without a permission prompt. A tool that hard-codes `/tmp` can use it: unless writing there fails, `/tmp` belongs to this Task alone and is deleted when the Task closes. The User and the Lead cannot open a path there, and you cannot see a file they name there; ask for another path. Go builds use the shared Posse-owned `GOCACHE` at `%s`, which is shared across Tasks and periodically pruned; `GOMODCACHE` remains the user's shared module cache. Do not create per-Task Go caches.", scratchPath, workerCache)
 	evidenceInstruction := "Change evidence belongs in `posse publish --proof-file`."
@@ -2297,7 +2297,7 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 				return err
 			}
 		}
-		return writeFile(relaunchPath, relaunchBody(task, gitStateReport, messages, olderPath))
+		return writeFile(relaunchPath, append(relaunchBody(task, gitStateReport, messages, olderPath), scratchLeftovers(scratchPath)...))
 	}); err != nil {
 		return failure(err)
 	}

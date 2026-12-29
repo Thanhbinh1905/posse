@@ -189,7 +189,7 @@ func (s *Service) status(ctx *axi.Context, args []string) error {
 	}
 	if len(args) != 0 {
 		if args[0] != taskIDString(task.Seq) {
-			return axi.Usage("a Worker may inspect only its own status")
+			return axi.Usage("a Worker may inspect only its own status", "Do not read another Task's Sandbox: its files may be unfinished. Ask the Lead for its Report or what you need from it with `posse signal ask \"<question>\"`")
 		}
 		return s.taskStatus(ctx, args)
 	}
