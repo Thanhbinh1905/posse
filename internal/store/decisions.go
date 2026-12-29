@@ -198,7 +198,7 @@ func (db *DB) UsedGreenhouseBypasses(ctx context.Context, taskID int64) ([]Decis
 	return db.queryDecisions(ctx, decisionSelect+` WHERE d.task_id=? AND d.origin LIKE ?||'%' AND d.answer_reason<>'' ORDER BY d.id`, taskID, greenhouseBypassOrigin)
 }
 
-func (db *DB) AnswerDecision(ctx context.Context, projectID, id int64, answer, actor, userQuote string) (Decision, error) {
+func (db *DB) AnswerDecision(ctx context.Context, projectID, id int64, answer, actor, userQuote string, pause ...bool) (Decision, error) {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
 		return Decision{}, err
@@ -237,7 +237,7 @@ func (db *DB) AnswerDecision(ctx context.Context, projectID, id int64, answer, a
 	}
 	if decision.Kind == "question" {
 		body := fmt.Sprintf("Answer to your question (Decision #%d): %s", id, answer)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO messages(task_id,body,created_at,status,wait_for_idle) VALUES(?,?,?,'queued',0)`, decision.TaskID, body, at); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages(task_id,body,created_at,status,wait_for_idle,pause) VALUES(?,?,?,'queued',0,?)`, decision.TaskID, body, at, slices.Contains(pause, true)); err != nil {
 			return Decision{}, err
 		}
 	}

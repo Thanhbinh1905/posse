@@ -345,6 +345,9 @@ func (s *Service) submitClaimedMessage(ctx context.Context, db *store.DB, task s
 		if err := s.verifyWorkerForeground(ctx, paneID, pane.Agent); err != nil {
 			return err
 		}
+		if pane.Agent == "claude" && pane.AgentStatus != "working" && s.claudeAccountPrompt(ctx, paneID) {
+			return cli.Fail("agent_blocked", "Worker pane shows Claude's account prompt").WithRetry(true)
+		}
 		confirmTurn = pane.AgentStatus == "idle" || pane.AgentStatus == "done"
 		// Herdr can keep the previous idle/done status when a modal matches
 		// an unknown detection rule (for example Claude's model picker).
@@ -467,6 +470,9 @@ var (
 func (s *Service) confirmMessageSubmitted(ctx context.Context, paneID string, send func(context.Context, string, map[string]any, func() error) error) error {
 	var lastErr error
 	for attempt := 1; attempt <= messageSubmitAttempts; attempt++ {
+		if !s.agentActive(ctx, paneID) && s.claudeAccountPrompt(ctx, paneID) {
+			return cli.Fail("message_delivery_uncertain", "the Worker pane shows Claude's account prompt instead of starting a turn")
+		}
 		if s.agentActive(ctx, paneID) || !s.pastePlaceholderOnScreen(ctx, paneID) {
 			return nil
 		}

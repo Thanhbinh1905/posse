@@ -26,7 +26,7 @@ The step is done when you follow `posse up --instructions` or `posse brief`, or 
 | Lead | `posse send tN [--interrupt] <text> [--pause]` | Queue an instruction; `--interrupt` first stops the current turn, `--pause` keeps the Worker quiet until the next instruction |
 | Lead | `posse status [tN]` | Tasks, deliveries and open Decisions; with `tN`, one Task and its Brief, and with `--full` also the frozen plan |
 | Lead | `posse inbox [--wait]` | Claim and print Notices |
-| Lead | `posse decide <id> <answer> [--quote <text>]` | Answer a Decision |
+| Lead | `posse decide <id> <answer> [--quote <text>] [--pause]` | Answer a Decision; `--pause` keeps a Worker told to stay parked quiet until the next instruction |
 | Lead | `posse merge tN --execute` | Merge a done Change |
 | Lead | `posse close tN [--discard --quote <text>]` | Close a Task |
 | Lead | `posse relaunch tN [--profile <p>]` | Restart the Worker in the same Sandbox |

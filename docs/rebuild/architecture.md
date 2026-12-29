@@ -145,7 +145,7 @@ The event set:
 |---|---|---|---|---|
 | `turn_start` | `UserPromptSubmit` | `UserPromptSubmit` hook | `agent_start`, or `after_provider_response` with another status after a 429 | `session.status` = `busy` |
 | `turn_end` | `Stop` | `Stop` hook, or `notify` `agent-turn-complete` | `agent_settled` (`aborted` flag) | `session.idle` |
-| `approval_wait` | `Notification` `permission_prompt` | `PermissionRequest` hook | `ui_prompt_start` (Pi has no tool approval) | `permission.asked`, `question.asked` |
+| `approval_wait` | `Notification` `permission_prompt`; `StopFailure` with `authentication_failed` or `oauth_org_not_allowed` | `PermissionRequest` hook | `ui_prompt_start` (Pi has no tool approval) | `permission.asked`, `question.asked` |
 | `usage_limit` | `StopFailure` (matcher `rate_limit`, `billing_error`) | none | `agent_end` with `stopReason = error`, or `after_provider_response` status 429 | `session.status` = `retry` with `message`, or `session.error`, when the text names a usage limit |
 | `provider_error` | `StopFailure` with `server_error`, which covers a lost connection and an HTTP 5xx response | none | `agent_end` with `stopReason = error` and another text | none |
 | `exit` | `SessionEnd` with `reason` | `SessionEnd` hook | `session_shutdown` with `reason` | `server.instance.disposed` |
@@ -283,7 +283,7 @@ An idle home (no active Task, no open PR) does steps 1 and 2 only, one indexed S
 | `task_failed` | a Worker declares failure | event id |
 | `task_exited` | a pane exit matches no action and follows no current done | event id |
 | `task_stuck` | `stalled`, `idle_without_report` or `dependency_closed` starts, a command whose process is alive completes no step for `stall_after`, a message was not taken, a done Task's settled Greenhouse run cannot pass the merge check, its Greenhouse run stays unreadable for 10 minutes, a done Change passes checks 1 to 4 of section 7 but fails check 5, or the Greenhouse daemon did not start before a launch | Task, posture, last event id; declared heads for the merge check; declared heads and targets for check 5; launch number for the daemon; action id and time of its last step for the command |
-| `task_approval_wait` | `approval_wait` holds for 60 s, unless the pane reads `working`; a Codex hook review holds while its screen shows it or cannot be read | event id |
+| `task_approval_wait` | `approval_wait` holds for 60 s, unless the pane reads `working`; a Codex hook review holds while its screen shows it or cannot be read. A Claude login failure or account prompt raises it at once; while the account prompt shows, messages wait | event id |
 | `task_quota` | `usage_limit`; the body says whether a fallback relaunch started | event id |
 | `merge_ready` | a current done first passes checks 1 to 4 of section 7, under either `autonomy.merge` value; under `ask` the body names the `merge` Decision | Task, declared heads and targets |
 | `merged` | a Task's last delivery merged, through Posse or outside it | Task id |
@@ -476,7 +476,7 @@ Filesystem paths hold config, preferences, knowledge and transient Task files. T
 | Lead | `posse send tN [--interrupt] <text> [--pause]` | Queue an instruction; `--interrupt` first stops the current turn, `--pause` keeps the Worker quiet until the next instruction |
 | Lead | `posse status [tN]` | Tasks with postures, deliveries and open Decisions; with `tN`, one Task and its Brief, and with `--full` also the frozen plan |
 | Lead | `posse inbox [--wait]` | Claim and print Notices |
-| Lead | `posse decide <id> <answer> [--quote <text>]` | Answer a Decision |
+| Lead | `posse decide <id> <answer> [--quote <text>] [--pause]` | Answer a Decision; `--pause` keeps a Worker told to stay parked quiet until the next instruction |
 | Lead | `posse merge tN` | Merge under I1 and I5 |
 | Lead | `posse close tN [--discard] [--quote <text>]` | Close a Task under I2 |
 | Lead | `posse relaunch tN [--profile <p>]` | Restart the Worker in the same Sandbox |

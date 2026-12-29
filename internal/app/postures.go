@@ -29,12 +29,22 @@ func (s *Service) raisePostureNotices(ctx context.Context, db *store.DB, project
 		return err
 	}
 	for _, row := range rows {
-		if row.Harness != "codex" || row.PaneID == "" {
+		if row.PaneID == "" {
 			continue
 		}
-		open, readable := s.codexHookReviewPrompt(ctx, row.PaneID)
-		if open && readable {
-			if err := db.RecordCodexHookReviewWait(ctx, row.ID, row.PaneID); err != nil {
+		var screen string
+		switch row.Harness {
+		case "codex":
+			if open, readable := s.codexHookReviewPrompt(ctx, row.PaneID); open && readable {
+				screen = "codex_hook_review"
+			}
+		case "claude":
+			if !s.agentActive(ctx, row.PaneID) && s.claudeAccountPrompt(ctx, row.PaneID) {
+				screen = "claude_account"
+			}
+		}
+		if screen != "" {
+			if err := db.RecordScreenWait(ctx, row.ID, row.PaneID, screen); err != nil {
 				return err
 			}
 		}
@@ -118,12 +128,19 @@ func (s *Service) raiseTaskPostureNotice(ctx context.Context, db *store.DB, proj
 		}
 		return s.raiseQuotaNotice(ctx, db, project, cfg, row, refused)
 	case slices.Contains(postures, task.WaitingForUser):
-		if row.ApprovalID == 0 || now.Sub(time.UnixMilli(row.LastAt)) < approvalWaitAfter || s.approvalPromptResolved(ctx, row, snapshot, snapshotErr) {
+		// An account or login screen never clears without the User.
+		userOnly := strings.Contains(row.LastData, `"claude_`)
+		if row.ApprovalID == 0 || !userOnly && now.Sub(time.UnixMilli(row.LastAt)) < approvalWaitAfter || s.approvalPromptResolved(ctx, row, snapshot, snapshotErr) {
 			return nil
 		}
 		notice.Kind, notice.Summary, key = "task_approval_wait", row.Title+" waits for an approval in its pane", fmt.Sprint(row.ApprovalID)
-		if row.LastData == `{"screen":"codex_hook_review"}` {
+		switch row.LastData {
+		case `{"screen":"codex_hook_review"}`:
 			notice.Summary = row.Title + " waits on Codex hook review in pane " + row.PaneID
+		case `{"screen":"claude_login"}`:
+			notice.Summary = row.Title + " cannot sign in to Claude in pane " + row.PaneID + ". Ask the User to run `/login`, then send the Worker a message"
+		case `{"screen":"claude_account"}`:
+			notice.Summary = row.Title + " is stopped on Claude's account prompt in pane " + row.PaneID + ". Run `posse relaunch " + taskIDString(row.Seq) + "`"
 		}
 	case slices.Contains(postures, task.Stalled):
 		notice.Kind, notice.Summary, key = "task_stuck", row.Title+" is stalled: no event or worktree change for "+cfg.Defaults.StallAfter, fmt.Sprintf("%s:%d", task.Stalled, row.LastID)
