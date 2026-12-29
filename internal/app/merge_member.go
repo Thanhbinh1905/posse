@@ -262,7 +262,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 				heads = append(heads, m.name+"="+m.head)
 			}
 		}
-		exists, err := db.NoticeOnceExists(ctx, task.ID, "merge_ready", key)
+		exists, err := db.MergeReadyRaised(ctx, task.ID, key)
 		if err != nil {
 			return err
 		}
