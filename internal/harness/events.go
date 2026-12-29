@@ -52,6 +52,8 @@ func Map(source, name string, raw []byte) (kind string, skills []string) {
 	case "claude StopFailure":
 		if e := text(p, "error"); e == "rate_limit" || e == "billing_error" {
 			kind = "usage_limit"
+		} else if e == "authentication_failed" || e == "oauth_org_not_allowed" {
+			kind = "approval_wait"
 		} else if e == "server_error" {
 			// Claude Code reports a lost connection and an HTTP 5xx response with this one code.
 			kind = "provider_error"

@@ -57,7 +57,9 @@ func (db *DB) RecordTaskEvent(ctx context.Context, task Task, kind string) error
 	return err
 }
 
-func (db *DB) RecordCodexHookReviewWait(ctx context.Context, taskID int64, paneID string) error {
+// RecordScreenWait records once per turn that a pane shows a screen which only
+// the User can answer.
+func (db *DB) RecordScreenWait(ctx context.Context, taskID int64, paneID, screen string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -65,10 +67,10 @@ func (db *DB) RecordCodexHookReviewWait(ctx context.Context, taskID int64, paneI
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
 	result, err := tx.ExecContext(ctx, `INSERT INTO events(received_at,source,kind,project_id,task_id,pane_id,data_json)
- SELECT ?, 'posse', 'approval_wait', t.project_id, t.id, ?, '{"screen":"codex_hook_review"}' FROM tasks t
+ SELECT ?, 'posse', 'approval_wait', t.project_id, t.id, ?, json_object('screen', ?) FROM tasks t
  WHERE t.id=? AND NOT EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND e.source='posse' AND e.kind='approval_wait'
-  AND json_extract(e.data_json,'$.screen')='codex_hook_review'
-  AND e.id>COALESCE((SELECT MAX(s.id) FROM events s WHERE s.task_id=t.id AND s.kind IN `+turnRunningSQL+`),0))`, now, paneID, taskID)
+  AND json_extract(e.data_json,'$.screen')=?
+  AND e.id>COALESCE((SELECT MAX(s.id) FROM events s WHERE s.task_id=t.id AND s.kind IN `+turnRunningSQL+`),0))`, now, paneID, screen, taskID, screen)
 	if err != nil {
 		return err
 	}
@@ -102,8 +104,9 @@ func (db *DB) RecordHarnessEvent(ctx context.Context, source, kind, skill, proje
 	var kept struct {
 		SessionID string `json:"session_id,omitempty"`
 		Skill     string `json:"skill,omitempty"`
+		Screen    string `json:"screen,omitempty"`
 	}
-	if !taskID.Valid {
+	if !taskID.Valid || kind == "approval_wait" {
 		_ = json.Unmarshal([]byte(payload), &kept)
 	}
 	session := source + ":" + kept.SessionID

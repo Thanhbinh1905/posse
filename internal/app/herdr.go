@@ -481,6 +481,23 @@ func (s *Service) codexHookReviewPrompt(ctx context.Context, paneID string) (boo
 	return strings.Contains(strings.ToLower(screen), "hooks need review"), true
 }
 
+// Claude Code prints this after the User signs in to another account, then asks
+// which account to use. A reply below it means the User already chose.
+var claudeAccountNotice = regexp.MustCompile(`^\s*(?:∷\s*)?(?:Nothing was sent: )?[Tt]his session belongs to another account`)
+
+func (s *Service) claudeAccountPrompt(ctx context.Context, paneID string) bool {
+	lines := strings.Split(strings.TrimSpace(s.visibleScreen(ctx, paneID)), "\n")
+	for i := len(lines) - 1; i >= max(0, len(lines)-15); i-- {
+		if claudeAccountNotice.MatchString(lines[i]) {
+			return true
+		}
+		if strings.HasPrefix(lines[i], "●") {
+			break
+		}
+	}
+	return false
+}
+
 func (s *Service) codexConversationOpenPrompt(ctx context.Context, paneID string) bool {
 	screen := s.codexScreen(ctx, paneID)
 	return strings.Contains(screen, "open in another app") &&
