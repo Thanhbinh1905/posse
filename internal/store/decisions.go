@@ -95,6 +95,16 @@ func raiseDecisionTx(ctx context.Context, tx *writeTx, request DecisionRequest) 
 	return decision, nil
 }
 
+// mergeReadySQL matches the merge_ready Notice of the latest done: a later done
+// at the same head tells the Lead again.
+const mergeReadySQL = ` FROM inbox WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?
+	AND created_at>=COALESCE((SELECT MAX(received_at) FROM events WHERE task_id=inbox.task_id AND kind='done'),0)`
+
+func (db *DB) MergeReadyRaised(ctx context.Context, taskID int64, scope string) (raised bool, err error) {
+	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+mergeReadySQL+`)`, taskID, scope).Scan(&raised)
+	return raised, err
+}
+
 func (db *DB) RecordMergeReady(ctx context.Context, n Notice, scope, title string, automatic bool) error {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
@@ -102,7 +112,7 @@ func (db *DB) RecordMergeReady(ctx context.Context, n Notice, scope, title strin
 	}
 	defer tx.Rollback()
 	var id int64
-	err = tx.QueryRowContext(ctx, `SELECT id,summary FROM inbox WHERE task_id=? AND kind='merge_ready' AND json_extract(data_json,'$.once_key')=?`, n.TaskID, scope).Scan(&id, &n.Summary)
+	err = tx.QueryRowContext(ctx, `SELECT id,summary`+mergeReadySQL, n.TaskID, scope).Scan(&id, &n.Summary)
 	if errors.Is(err, ErrNotFound) {
 		err = tx.QueryRowContext(ctx, `INSERT INTO inbox(project_id,task_id,kind,summary,data_json,created_at) VALUES(?,?,'merge_ready',?,?,?) RETURNING id`, n.ProjectID, n.TaskID, n.Summary, n.DataJSON, n.CreatedAt).Scan(&id)
 	}

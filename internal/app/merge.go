@@ -219,10 +219,8 @@ func (s *Service) mergeTask(ctx *axi.Context, db *store.DB, project store.Projec
 	if !slices.ContainsFunc(members, func(m mergeMember) bool { return m.changed }) {
 		return cli.Fail("usage", "Task has no change to deliver", "Run `posse close "+id+"` to finish it")
 	}
-	if execute {
-		if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
-			return err
-		}
+	if err := requireNoChangesRequested(ctx.Context, db, task); err != nil {
+		return err
 	}
 	scope := members[0].scope
 	answered, err := db.LatestMergeDecision(ctx.Context, task.ID, scope, false)
