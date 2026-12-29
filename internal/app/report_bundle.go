@@ -169,6 +169,9 @@ func verifyReportBundle(home string, project store.Project, task store.Task) err
 		attachmentPath := filepath.Join(root, filepath.FromSlash(file.Path))
 		attachmentInfo, err := os.Lstat(attachmentPath)
 		if os.IsNotExist(err) {
+			attachmentInfo, err = os.Lstat(filepath.Join(root, worktreeAttachmentDir, filepath.FromSlash(file.Path)))
+		}
+		if os.IsNotExist(err) {
 			return fmt.Errorf("report attachment %q is missing", file.Path)
 		}
 		if err != nil {

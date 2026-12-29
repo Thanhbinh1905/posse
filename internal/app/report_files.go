@@ -52,6 +52,10 @@ func safeAttachmentDestination(root, path string) error {
 
 const explicitAttachmentMaxBytes = 32 << 20
 
+// A confined Worker may write only scratch/ in the Task directory, so worktree
+// attachments are stored beneath it and listed without this prefix.
+const worktreeAttachmentDir = "scratch/.worktree/"
+
 func saveExplicitAttachments(task store.Task, home string, project store.Project, supplied []string) (undo func() error, err error) {
 	worktree, err := filepath.EvalSymlinks(task.WorktreePath)
 	if err != nil {
@@ -103,7 +107,8 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			if isGitMetadataPath(attachmentPath) {
 				return fmt.Errorf("attachment %q contains reserved Git metadata", source)
 			}
-			if isWorkspaceControlPath(attachmentPath) || attachmentPath == reportBundleManifestName || prefix == "" && taskMetadataPath(attachmentPath) {
+			if isWorkspaceControlPath(attachmentPath) || attachmentPath == reportBundleManifestName || prefix == "" && taskMetadataPath(attachmentPath) ||
+				strings.HasPrefix(filepath.ToSlash(filepath.Join(prefix, attachmentPath)), worktreeAttachmentDir) {
 				return fmt.Errorf("invalid attachment %q", source)
 			}
 			name = filepath.Join(prefix, attachmentPath)
@@ -120,6 +125,10 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			}
 			totalBytes += info.Size()
 			target := filepath.Join(destination, name)
+			// An earlier release saved worktree attachments at their own name; keep replacing those there.
+			if _, err := os.Lstat(target); os.IsNotExist(err) && !strings.HasPrefix(filepath.ToSlash(name), "scratch/") {
+				target = filepath.Join(destination, worktreeAttachmentDir, name)
+			}
 			if err := safeAttachmentDestination(destination, target); err != nil {
 				return err
 			}
@@ -181,14 +190,16 @@ func walkReportFiles(root string, visit func(path, relative string) error) error
 		if err != nil {
 			return err
 		}
-		metadata := taskMetadataPath(relative)
+		name, stored := strings.CutPrefix(filepath.ToSlash(relative), worktreeAttachmentDir)
+		metadata := taskMetadataPath(name)
 		if metadata && entry.IsDir() {
 			return filepath.SkipDir
 		}
-		if metadata || entry.IsDir() {
+		// The Worker writes there directly, so it must not stand in for the Report or its manifest.
+		if metadata || entry.IsDir() || stored && (isWorkspaceControlPath(name) || name == reportBundleManifestName) {
 			return nil
 		}
-		return visit(path, filepath.ToSlash(relative))
+		return visit(path, name)
 	})
 }
 
