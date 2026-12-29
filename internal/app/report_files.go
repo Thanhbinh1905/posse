@@ -52,6 +52,10 @@ func safeAttachmentDestination(root, path string) error {
 
 const explicitAttachmentMaxBytes = 32 << 20
 
+// A confined Worker may write only scratch/ in the Task directory, so worktree
+// attachments are stored beneath it and listed without this prefix.
+const worktreeAttachmentDir = "scratch/.worktree/"
+
 func saveExplicitAttachments(task store.Task, home string, project store.Project, supplied []string) (undo func() error, err error) {
 	worktree, err := filepath.EvalSymlinks(task.WorktreePath)
 	if err != nil {
@@ -103,7 +107,8 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			if isGitMetadataPath(attachmentPath) {
 				return fmt.Errorf("attachment %q contains reserved Git metadata", source)
 			}
-			if isWorkspaceControlPath(attachmentPath) || attachmentPath == reportBundleManifestName || prefix == "" && taskMetadataPath(attachmentPath) {
+			if isWorkspaceControlPath(attachmentPath) || attachmentPath == reportBundleManifestName || prefix == "" && taskMetadataPath(attachmentPath) ||
+				strings.HasPrefix(filepath.ToSlash(filepath.Join(prefix, attachmentPath)), worktreeAttachmentDir) {
 				return fmt.Errorf("invalid attachment %q", source)
 			}
 			name = filepath.Join(prefix, attachmentPath)
@@ -120,6 +125,10 @@ func saveExplicitAttachments(task store.Task, home string, project store.Project
 			}
 			totalBytes += info.Size()
 			target := filepath.Join(destination, name)
+			// An earlier release saved worktree attachments at their own name; keep replacing those there.
+			if _, err := os.Lstat(target); os.IsNotExist(err) && !strings.HasPrefix(filepath.ToSlash(name), "scratch/") {
+				target = filepath.Join(destination, worktreeAttachmentDir, name)
+			}
 			if err := safeAttachmentDestination(destination, target); err != nil {
 				return err
 			}
@@ -181,14 +190,16 @@ func walkReportFiles(root string, visit func(path, relative string) error) error
 		if err != nil {
 			return err
 		}
-		metadata := taskMetadataPath(relative)
+		name, stored := strings.CutPrefix(filepath.ToSlash(relative), worktreeAttachmentDir)
+		metadata := taskMetadataPath(name)
 		if metadata && entry.IsDir() {
 			return filepath.SkipDir
 		}
-		if metadata || entry.IsDir() {
+		// The Worker writes there directly, so it must not stand in for the Report or its manifest.
+		if metadata || entry.IsDir() || stored && (isWorkspaceControlPath(name) || name == reportBundleManifestName) {
 			return nil
 		}
-		return visit(path, filepath.ToSlash(relative))
+		return visit(path, name)
 	})
 }
 
@@ -221,21 +232,24 @@ func archivedTaskFiles(root string) (map[string][]byte, error) {
 	return files, err
 }
 
-func reportAttachments(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) ([]string, error) {
+// savedTaskFiles reads a closed Task's files from the store and an open Task's from its directory.
+func savedTaskFiles(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) (map[string][]byte, error) {
 	files, err := db.TaskFiles(ctx, task.ID)
+	if err != nil || len(files) > 0 {
+		return files, err
+	}
+	return archivedTaskFiles(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq)))
+}
+
+func reportAttachments(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) ([]string, error) {
+	files, err := savedTaskFiles(ctx, db, home, project, task)
 	if err != nil {
 		return nil, err
 	}
-	if len(files) == 0 {
-		root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
-		files, err = archivedTaskFiles(root)
-		if err != nil {
-			return nil, err
-		}
-	}
 	paths := make([]string, 0, len(files))
 	for path := range files {
-		if path != "report.md" && path != reportBundleManifestName {
+		leadInstruction := task.Type == "change" && strings.HasPrefix(path, "instructions/")
+		if path != "report.md" && path != reportBundleManifestName && !leadInstruction {
 			paths = append(paths, path)
 		}
 	}
@@ -243,8 +257,8 @@ func reportAttachments(ctx context.Context, db *store.DB, home string, project s
 	return paths, nil
 }
 
-func writeTaskFile(ctx *axi.Context, db *store.DB, task store.Task, path string) error {
-	files, err := db.TaskFiles(ctx.Context, task.ID)
+func writeTaskFile(ctx *axi.Context, db *store.DB, home string, project store.Project, task store.Task, path string) error {
+	files, err := savedTaskFiles(ctx.Context, db, home, project, task)
 	if err != nil {
 		return err
 	}
