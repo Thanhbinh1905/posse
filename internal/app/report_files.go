@@ -221,17 +221,19 @@ func archivedTaskFiles(root string) (map[string][]byte, error) {
 	return files, err
 }
 
-func reportAttachments(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) ([]string, error) {
+// savedTaskFiles reads a closed Task's files from the store and an open Task's from its directory.
+func savedTaskFiles(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) (map[string][]byte, error) {
 	files, err := db.TaskFiles(ctx, task.ID)
+	if err != nil || len(files) > 0 {
+		return files, err
+	}
+	return archivedTaskFiles(filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq)))
+}
+
+func reportAttachments(ctx context.Context, db *store.DB, home string, project store.Project, task store.Task) ([]string, error) {
+	files, err := savedTaskFiles(ctx, db, home, project, task)
 	if err != nil {
 		return nil, err
-	}
-	if len(files) == 0 {
-		root := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq))
-		files, err = archivedTaskFiles(root)
-		if err != nil {
-			return nil, err
-		}
 	}
 	paths := make([]string, 0, len(files))
 	for path := range files {
@@ -243,8 +245,8 @@ func reportAttachments(ctx context.Context, db *store.DB, home string, project s
 	return paths, nil
 }
 
-func writeTaskFile(ctx *axi.Context, db *store.DB, task store.Task, path string) error {
-	files, err := db.TaskFiles(ctx.Context, task.ID)
+func writeTaskFile(ctx *axi.Context, db *store.DB, home string, project store.Project, task store.Task, path string) error {
+	files, err := savedTaskFiles(ctx.Context, db, home, project, task)
 	if err != nil {
 		return err
 	}

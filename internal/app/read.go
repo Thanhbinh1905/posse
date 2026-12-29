@@ -657,7 +657,7 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 		return err
 	}
 	if parsed.Flags["file"] != "" {
-		return writeTaskFile(ctx, db, task, parsed.Flags["file"])
+		return writeTaskFile(ctx, db, home, project, task, parsed.Flags["file"])
 	}
 	loadConfig := config.Load
 	if readOnly {
@@ -799,15 +799,11 @@ func (s *Service) taskStatus(ctx *axi.Context, args []string) error {
 	if len(refs) > 0 {
 		view["refs"] = refs
 	}
-	if task.Type != "change" {
-		home, err := s.homePath()
-		if err != nil {
-			return err
-		}
-		attachments, err := reportAttachments(ctx.Context, db, home, project, task)
-		if err != nil {
-			return err
-		}
+	attachments, err := reportAttachments(ctx.Context, db, home, project, task)
+	if err != nil {
+		return err
+	}
+	if task.Type != "change" || len(attachments) > 0 {
 		view["attachments"] = attachments
 	}
 	if task.PRURL != "" {

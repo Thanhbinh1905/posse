@@ -1157,7 +1157,7 @@ func workerProtocol(home string, project store.Project, task store.Task, brief d
 	if greenhouseMember {
 		evidenceInstruction = "For Greenhouse delivery, put before/after proof in one PR comment."
 	}
-	signalFiles := fmt.Sprintf("Files passed to `--findings`, `--report` and `--attach` may be in this Worker's worktree or this Task's scratch directory (`%s`); relative paths resolve against the shell's current directory, and paths outside those locations are refused. Scratch attachments are saved under the Task Report's `scratch/` directory. Research and Review evidence passed with `--attach` is limited to 32 MiB total. Use `--attach` only on a Research or Review done Signal; %s", scratchPath, evidenceInstruction)
+	signalFiles := fmt.Sprintf("Files passed to `--findings`, `--report` and `--attach` may be in this Worker's worktree or this Task's scratch directory (`%s`); relative paths resolve against the shell's current directory, and paths outside those locations are refused. Scratch attachments are saved under the Task Report's `scratch/` directory. Files passed with `--attach` on a done Signal outlive the Task, up to 32 MiB per done. %s In that proof, name each screenshot with the command that prints it, such as `posse status %s --file scratch/after.png > after.png`, and pass the file with `--attach` on your done Signal.", scratchPath, evidenceInstruction, taskIDString(task.Seq))
 	header := fmt.Sprintf("# Worker protocol\n\nTask: %s\nProject: %s\n", taskIDString(task.Seq), project.Name)
 	if brief.Ticket != nil {
 		header += "Ticket: " + brief.Ticket.String() + "\n"
