@@ -237,7 +237,8 @@ func reportAttachments(ctx context.Context, db *store.DB, home string, project s
 	}
 	paths := make([]string, 0, len(files))
 	for path := range files {
-		if path != "report.md" && path != reportBundleManifestName {
+		leadInstruction := task.Type == "change" && strings.HasPrefix(path, "instructions/")
+		if path != "report.md" && path != reportBundleManifestName && !leadInstruction {
 			paths = append(paths, path)
 		}
 	}
