@@ -57,7 +57,7 @@ func (s *Service) requireLeadOrUser(ctx context.Context, db *store.DB, project s
 }
 
 func (s *Service) decide(ctx *axi.Context, args []string) error {
-	parsed, err := parseArgs("decide", args, map[string]flagSpec{"quote": {}, "user-approved": {}, "lead-reason": {}, "head": {}, "recover": {boolean: true}})
+	parsed, err := parseArgs("decide", args, map[string]flagSpec{"quote": {}, "user-approved": {}, "lead-reason": {}, "head": {}, "recover": {boolean: true}, "pause": {boolean: true}})
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,10 @@ func (s *Service) decide(ctx *axi.Context, args []string) error {
 	} else if quote == "" {
 		quote = answer // The User's own shell input is their quote.
 	}
-	decision, err := db.AnswerDecision(ctx.Context, project.ID, id, answer, actor, quote)
+	if parsed.Bool("pause") && before.Kind != "question" {
+		return axi.Usage("--pause applies to a question Decision only")
+	}
+	decision, err := db.AnswerDecision(ctx.Context, project.ID, id, answer, actor, quote, parsed.Bool("pause"))
 	if err != nil {
 		if before.AnsweredAt != 0 {
 			return cli.Fail("decision_answered", err.Error())
