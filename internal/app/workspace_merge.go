@@ -3,7 +3,10 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -32,6 +35,14 @@ func workspaceMembers(ctx context.Context, db *store.DB, project store.Project, 
 		target, err := projectTarget(ctx, db, project, repo.Repo)
 		if err != nil {
 			return nil, err
+		}
+		// Admission rows name no checkout until every member is acquired.
+		if repo.WorktreePath == "" && task.WorktreePath != "" {
+			path, err := filepath.Rel(project.Root, target.Root)
+			if err != nil {
+				return nil, err
+			}
+			repo.WorktreePath = filepath.Join(task.WorktreePath, path)
 		}
 		view := project
 		view.Root, view.DefaultBranch, view.Kind = target.Root, target.DefaultBranch, store.ProjectKindRepo
@@ -88,6 +99,9 @@ func (s *Service) workspaceBranchTips(ctx context.Context, db *store.DB, project
 	}
 	tips := []string{}
 	for _, member := range members {
+		if _, err := os.Stat(member.target.Root); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		sha, err := gitOutput(ctx, member.target.Root, "rev-parse", "refs/heads/"+task.Branch)
 		if err != nil {
 			if isMissingGitRef(err) {

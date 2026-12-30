@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -2049,6 +2050,17 @@ func (s *Service) relaunchTaskAttempt(ctx context.Context, db *store.DB, home st
 	}
 	if plan != nil && plan.Execution.Mode == "in-place" {
 		return failure(cli.Fail("usage", "in-place execution was removed; this legacy Task cannot be relaunched", "Existing in-place Tasks remain readable and can be torn down"))
+	}
+	// A start that never wrote its Brief and failed to release left a partial Sandbox.
+	launchPath := filepath.Join(home, "projects", project.Name, "tasks", taskIDString(task.Seq), "launch.md")
+	if _, err := os.Stat(launchPath); errors.Is(err, fs.ErrNotExist) && neverStarted && plan != nil && task.WorktreePath != "" {
+		if err := s.releaseTaskSandbox(ctx, db, project, task, cfg.Pool.Clean, false); err != nil {
+			return failure(err)
+		}
+		if err := db.SetTaskWorktree(ctx, task.ID, ""); err != nil {
+			return failure(err)
+		}
+		task.WorktreePath = ""
 	}
 	if task.WorktreePath == "" {
 		if neverStarted && plan != nil {

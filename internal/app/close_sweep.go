@@ -33,12 +33,18 @@ func (s *Service) releaseTaskSandbox(ctx context.Context, db *store.DB, project 
 			if !pathWithin(task.WorktreePath, path) {
 				return fmt.Errorf("member checkout is outside the Task Sandbox: %s", path)
 			}
+			// A kill during `git worktree add` leaves the checkout locked against prune.
+			_, _ = gitOutput(ctx, member.target.Root, "worktree", "unlock", path)
 			retained, err := s.removeTaskPath(ctx, db, project, task, path, true)
 			if err != nil {
 				return err
 			}
 			if retained {
 				keepRoot = true
+				continue
+			}
+			// An interrupted start may not have cloned this mirror yet.
+			if _, err := os.Stat(member.target.Root); errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
 			if _, err := gitOutput(ctx, member.target.Root, "worktree", "prune"); err != nil {
