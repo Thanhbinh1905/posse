@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -415,12 +416,14 @@ func (e *workspaceRootChangedError) Error() string {
 func (e *workspaceRootChangedError) help(source, sandbox, scratch string) []string {
 	var help []string
 	if len(e.movable) > 0 {
-		paths := make([]string, len(e.movable))
-		for index, name := range e.movable {
-			paths[index] = shellQuote(filepath.Join(sandbox, name))
+		kept := filepath.Join(scratch, fmt.Sprintf("workspace-root-%d", currentTime()))
+		var parents, moves []string
+		for _, name := range e.movable {
+			target := filepath.Join(kept, name)
+			parents = append(parents, shellQuote(filepath.Dir(target)))
+			moves = append(moves, "mv -- "+shellQuote(filepath.Join(sandbox, name))+" "+shellQuote(target))
 		}
-		kept := shellQuote(filepath.Join(scratch, "workspace-root"))
-		help = append(help, fmt.Sprintf("You can write the Sandbox root. Move the added files out, then repeat `posse signal done` and name them in its note: `mkdir -p %s && mv -i -- %s %s`", kept, strings.Join(paths, " "), kept))
+		help = append(help, fmt.Sprintf("You can write the Sandbox root. Move the added files out, then repeat `posse signal done` and name them in its note: `mkdir -p %s && %s`", strings.Join(slices.Compact(parents), " "), strings.Join(moves, " && ")))
 	}
 	if len(e.leadOnly) > 0 {
 		help = append(help, fmt.Sprintf("Run `posse signal ask` to have the Lead restore %q in %s from %s, then repeat `posse signal done`", e.leadOnly, sandbox, source))

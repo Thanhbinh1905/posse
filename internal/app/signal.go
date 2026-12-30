@@ -143,13 +143,13 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 					members[target.Path] = true
 				}
 				if rootErr := validateWorkspaceRootChanges(home, project, task, members); rootErr != nil {
-					scratch, err := taskScratchPath(home, project, task)
-					if err != nil {
-						return err
-					}
-					help := []string{"Move the named file out of the Sandbox root into " + scratch + ", then repeat `posse signal done`"}
+					help := []string{"Run `posse signal ask` with this message so the Lead clears it in " + task.WorktreePath + ", then repeat `posse signal done`"}
 					var changes *workspaceRootChangedError
 					if errors.As(rootErr, &changes) {
+						scratch, err := taskScratchPath(home, project, task)
+						if err != nil {
+							return err
+						}
 						help = changes.help(project.Root, task.WorktreePath, scratch)
 					}
 					return cli.Fail("state_changed", rootErr.Error(), help...)
