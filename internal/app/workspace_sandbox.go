@@ -485,7 +485,12 @@ func addWorkspaceMember(ctx context.Context, home string, project store.Project,
 			return "", err
 		}
 	}
-	_, err = gitOutput(ctx, mirror, "worktree", "add", "-b", task.Branch, path, base)
+	create := "-b"
+	// A released start leaves its branch behind; resetting an ancestor of base loses no commit.
+	if _, err := gitOutput(ctx, mirror, "merge-base", "--is-ancestor", "refs/heads/"+task.Branch, base); err == nil {
+		create = "-B"
+	}
+	_, err = gitOutput(ctx, mirror, "worktree", "add", create, task.Branch, path, base)
 	if err := useHooks(err); err != nil {
 		return "", err
 	}
