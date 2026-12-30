@@ -262,12 +262,16 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 				heads = append(heads, m.name+"="+m.head)
 			}
 		}
+		done, err := db.LastDone(ctx, task.ID)
+		if err != nil {
+			return err
+		}
 		exists, err := db.MergeReadyRaised(ctx, task.ID, key)
 		if err != nil {
 			return err
 		}
 		if !exists {
-			if blocked, err := s.raiseGreenhouseBlocked(ctx, db, task, members, key); err != nil {
+			if blocked, err := s.raiseGreenhouseBlocked(ctx, db, task, members, fmt.Sprintf("%s:%d", key, done)); err != nil {
 				return err
 			} else if blocked {
 				continue
@@ -295,7 +299,7 @@ func (s *Service) raiseMergeReady(ctx context.Context, db *store.DB, project sto
 			continue
 		}
 		if err := requireNoChangesRequested(ctx, db, task); cli.Is(err, "merge_review_blocks") {
-			if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_stuck", Summary: task.Title + " cannot merge: " + err.Error(), DataJSON: "{}", CreatedAt: currentTime()}, "review_blocks:"+key); err != nil {
+			if _, err := db.RaiseNotice(ctx, store.Notice{ProjectID: project.ID, TaskID: task.ID, Kind: "task_stuck", Summary: task.Title + " cannot merge: " + err.Error(), DataJSON: "{}", CreatedAt: currentTime()}, fmt.Sprintf("review_blocks:%s:%d", key, done)); err != nil {
 				return err
 			}
 			continue
