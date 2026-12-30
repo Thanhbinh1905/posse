@@ -110,7 +110,9 @@ func (s *Service) compareReleaseToBuild(ctx context.Context, tag string) (string
 	if s.BuildRevision == "" {
 		return "", fmt.Errorf("dev build commit is unavailable")
 	}
-	endpoint := strings.TrimSuffix(s.releaseEndpoint(), "/releases") + "/compare/" + s.BuildRevision + "..." + tag
+	endpoint := strings.TrimSuffix(s.releaseEndpoint(), "/releases") + "/compare/" + s.BuildRevision + "..." + tag +
+		// Page 2 omits the file patches, which can exceed getGitHub's limit.
+		"?per_page=1&page=2"
 	var comparison githubCommitComparison
 	if err := s.getGitHub(ctx, endpoint, "GitHub commit comparison", &comparison); err != nil {
 		return "", err
@@ -239,7 +241,11 @@ func (s *Service) update(ctx *axi.Context, args []string) error {
 			return ctx.PrintWithoutHelp(axi.Object{{Key: "update", Value: message}})
 		}
 		if status != "identical" && status != "ahead" {
-			return cli.Fail("update_failed", fmt.Sprintf("release %s does not include dev build commit %s", release.Tag, s.BuildRevision), "Choose a release built from this commit or a later commit")
+			message := fmt.Sprintf("release %s does not include dev build commit %s", release.Tag, s.BuildRevision)
+			if status == "behind" {
+				message += "; this build is newer than the release"
+			}
+			return cli.Fail("update_failed", message, "Choose a release built from this commit or a later commit")
 		}
 	}
 	if tag == "" && !devBuild && !newerVersion(s.currentVersion(), release.Tag) {

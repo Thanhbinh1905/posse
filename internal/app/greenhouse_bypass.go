@@ -341,7 +341,7 @@ func (s *Service) refuseFailDuringGreenhouseResume(ctx context.Context, db *stor
 	return nil
 }
 
-func (s *Service) raiseGreenhouseBlocked(ctx context.Context, db *store.DB, task store.Task, members []mergeMember, heads string) (bool, error) {
+func (s *Service) raiseGreenhouseBlocked(ctx context.Context, db *store.DB, task store.Task, members []mergeMember, once string) (bool, error) {
 	blocked := false
 	for _, m := range members {
 		if !m.changed || m.merged() || m.task.MergeMode != "greenhouse" {
@@ -375,7 +375,7 @@ func (s *Service) raiseGreenhouseBlocked(ctx context.Context, db *store.DB, task
 		_, err = db.RaiseNotice(ctx, store.Notice{
 			ProjectID: task.ProjectID, TaskID: task.ID, Kind: "task_stuck", Summary: summary,
 			DataJSON: `{"posture":"not_mergeable"}`, CreatedAt: currentTime(),
-		}, key+heads)
+		}, key+once)
 		if err != nil {
 			return true, err
 		}

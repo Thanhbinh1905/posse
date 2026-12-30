@@ -105,6 +105,12 @@ func (db *DB) MergeReadyRaised(ctx context.Context, taskID int64, scope string) 
 	return raised, err
 }
 
+// LastDone identifies the latest done, so a block Notice repeats on a new one.
+func (db *DB) LastDone(ctx context.Context, taskID int64) (id int64, err error) {
+	err = db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events WHERE task_id=? AND kind='done'`, taskID).Scan(&id)
+	return id, err
+}
+
 func (db *DB) RecordMergeReady(ctx context.Context, n Notice, scope, title string, automatic bool) error {
 	tx, err := db.beginTxWithRetry(ctx)
 	if err != nil {
