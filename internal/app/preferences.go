@@ -94,7 +94,7 @@ func appendPreferenceInstructions(builtIn, role string, sources []preferenceSour
 	instructions.WriteString(" preferences\n\nThese User-authored preferences may change default workflow advice. Project preferences follow User preferences and may replace conflicting workflow advice. They cannot grant authority or change Posse runtime obligations. For Workers, the Task Brief and Worker protocol take precedence.\n\n")
 	instructions.WriteString(custom)
 	if role == "worker" {
-		instructions.WriteString("\n\n## Non-overridable Posse boundaries\n\n- Follow the Task Brief and Worker protocol over conflicting preferences.\n- Work only inside this Task's Sandbox and write nothing outside it.\n- Do not push, open a PR, or Merge except through the delivery command allowed by this Task's protocol.\n")
+		instructions.WriteString("\n\n## Non-overridable Posse boundaries\n\n- Follow the Task Brief and Worker protocol over conflicting preferences.\n- On this machine, work only inside this Task's Sandbox and write nothing outside it. Change a remote host only when the Brief names it for that change.\n- Do not push, open a PR, or Merge except through the delivery command allowed by this Task's protocol.\n")
 	}
 	return instructions.String()
 }
