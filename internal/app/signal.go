@@ -143,7 +143,16 @@ func (s *Service) signal(ctx *axi.Context, args []string) error {
 					members[target.Path] = true
 				}
 				if rootErr := validateWorkspaceRootChanges(home, project, task, members); rootErr != nil {
-					return cli.Fail("state_changed", rootErr.Error(), "Keep the shared workspace root unchanged; place Reports in Task scratch and edit only selected Members")
+					help := []string{"Run `posse signal ask` with this message so the Lead clears it in " + task.WorktreePath + ", then repeat `posse signal done`"}
+					var changes *workspaceRootChangedError
+					if errors.As(rootErr, &changes) {
+						scratch, err := taskScratchPath(home, project, task)
+						if err != nil {
+							return err
+						}
+						help = changes.help(project.Root, task.WorktreePath, scratch)
+					}
+					return cli.Fail("state_changed", rootErr.Error(), help...)
 				}
 			}
 		}

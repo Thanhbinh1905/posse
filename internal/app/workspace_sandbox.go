@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -394,7 +395,40 @@ func validateWorkspaceRootChanges(home string, project store.Project, task store
 		return nil
 	}
 	sort.Strings(changed)
-	return fmt.Errorf("shared workspace-root files changed: %q; this Task's root context is read-only", changed)
+	failure := &workspaceRootChangedError{changed: changed}
+	for _, name := range changed {
+		_, present := current[name]
+		if _, known := baseline[name]; !present || known {
+			failure.leadOnly = append(failure.leadOnly, name)
+		} else if parent := filepath.Dir(name); parent == "." || baseline[parent] != (workspaceRootFingerprint{}) {
+			failure.movable = append(failure.movable, name)
+		}
+	}
+	return failure
+}
+
+type workspaceRootChangedError struct{ changed, movable, leadOnly []string }
+
+func (e *workspaceRootChangedError) Error() string {
+	return fmt.Sprintf("shared workspace-root files changed: %q", e.changed)
+}
+
+func (e *workspaceRootChangedError) help(source, sandbox, scratch string) []string {
+	var help []string
+	if len(e.movable) > 0 {
+		kept := filepath.Join(scratch, fmt.Sprintf("workspace-root-%d", currentTime()))
+		var parents, moves []string
+		for _, name := range e.movable {
+			target := filepath.Join(kept, name)
+			parents = append(parents, shellQuote(filepath.Dir(target)))
+			moves = append(moves, "mv -- "+shellQuote(filepath.Join(sandbox, name))+" "+shellQuote(target))
+		}
+		help = append(help, fmt.Sprintf("You can write the Sandbox root. Move the added files out, then repeat `posse signal done` and name them in its note: `mkdir -p %s && %s`", strings.Join(slices.Compact(parents), " "), strings.Join(moves, " && ")))
+	}
+	if len(e.leadOnly) > 0 {
+		help = append(help, fmt.Sprintf("Run `posse signal ask` to have the Lead restore %q in %s from %s, then repeat `posse signal done`", e.leadOnly, sandbox, source))
+	}
+	return help
 }
 
 func addWorkspaceMember(ctx context.Context, home string, project store.Project, task store.Task, member taskMember, path string, localFallback ...*string) (string, error) {
