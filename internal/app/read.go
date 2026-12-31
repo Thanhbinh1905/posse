@@ -368,14 +368,19 @@ func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice)
 		show = taskCLIName(tasks[0])
 	}
 	help := []any{}
+	if project.IsDirectory() {
+		help = append(help, directoryProjectHelp)
+		if len(notices) > 0 {
+			help = append(help, "Run `posse inbox` to read new Notices")
+		}
+		return help
+	}
 	if show != "" {
 		if show == recovery {
 			help = append(help, "Run `posse relaunch "+recovery+"`, or close it with `posse close "+recovery+" --discard`")
 		} else {
 			help = append(help, "Run `posse status "+show+"` to inspect this Task")
 		}
-	} else if project.IsDirectory() {
-		help = append(help, "This Directory Project admits no Tasks")
 	} else {
 		help = append(help, "Run `posse start - --name <short> < brief.md` to delegate a Task")
 	}
@@ -389,8 +394,6 @@ func homeHelp(project store.Project, tasks []store.Task, notices []store.Notice)
 	}
 	if len(notices) > 0 {
 		help = append(help, "Run `posse inbox` to read new Notices")
-	} else if project.IsDirectory() {
-		help = append(help, "Directory Projects support exploration and planning only")
 	}
 	return help
 }
@@ -529,6 +532,9 @@ func (s *Service) projectStatus(ctx *axi.Context, parsed parsedArgs) error {
 	help := "Run `posse start - --name <short> < brief.md` to delegate a Task"
 	if len(rows) == 0 {
 		result = append(result, axi.Field{Key: "state", Value: "0 open Tasks"})
+		if project.IsDirectory() {
+			help = directoryProjectHelp
+		}
 	} else {
 		help = "Run `posse status " + taskCLIName(tasks[0]) + "` to inspect a Task"
 	}

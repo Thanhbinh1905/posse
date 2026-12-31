@@ -311,6 +311,13 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 		return cli.Fail("lead_exists", "`posse up` already opened the agent in this pane")
 	}
 	setup := leadSetup{PaneID: inheritedPaneID, StartedAt: time.Now().UnixMilli()}
+	if registered && project.IsDirectory() {
+		// Best effort: the setup inside the agent tries again.
+		if db, err := store.OpenWithBusyTimeout(home, 200*time.Millisecond); err == nil {
+			project, _ = promoteDirectoryProject(ctx.Context, db, project)
+			db.Close()
+		}
+	}
 	var detected detectedProject
 	if registered {
 		if parsed.Name != "" && project.Name != projectName(parsed.Name) {

@@ -105,8 +105,36 @@ func projectCapabilities(kind string) axi.Object {
 	return axi.Object{{Key: "interaction", Value: "ready"}, {Key: "execution", Value: execution}}
 }
 
+const directoryProjectHelp = "This Directory Project supports exploration and planning only. For Workers it must be a Git repository or hold some: with the User's consent, run `git init` and make a first commit here; the next Posse command picks it up"
+
 func executionUnavailable(project store.Project) error {
-	return cli.Fail("not_in_project", "Project "+project.Name+" is a Directory Project without Git: its Lead can explore and plan, but Posse admits no Tasks here", "Start Tasks from a registered Git repository or Workspace")
+	return cli.Fail("not_in_project", "Project "+project.Name+" is a Directory Project without Git: its Lead can explore and plan, but Posse admits no Tasks here", directoryProjectHelp)
+}
+
+// promoteDirectoryProject turns a Directory Project into the repo Project or
+// Workspace its folder has become since registration. On any error it returns
+// the Project unchanged.
+func promoteDirectoryProject(ctx context.Context, db *store.DB, project store.Project) (store.Project, error) {
+	if !project.IsDirectory() {
+		return project, nil
+	}
+	detected, err := detectProject(ctx, project.Root)
+	// A repository around the folder is not the folder becoming one.
+	if err != nil || detected.Kind == store.ProjectKindDirectory || detected.Root != project.Root {
+		return project, err
+	}
+	members := storedWorkspaceMembers(detected.Repos)
+	if detected.Kind == store.ProjectKindRepo {
+		members[0].Name, members[0].OriginHost = project.Name, ""
+	}
+	if err := db.PromoteDirectoryProject(ctx, project.ID, detected.Kind, members); err != nil {
+		return project, err
+	}
+	promoted, err := db.ProjectByID(ctx, project.ID)
+	if err != nil {
+		return project, err
+	}
+	return promoted, nil
 }
 
 // scanWorkspace lists the direct child folders of root that are the top level of

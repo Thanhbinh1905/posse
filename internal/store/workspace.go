@@ -111,6 +111,30 @@ func (db *DB) CreateWorkspaceProject(ctx context.Context, name, root string, rep
 	return project, nil
 }
 
+// PromoteDirectoryProject gives a Directory Project the kind and members its
+// folder has now. It changes nothing when the Project is no longer a Directory.
+func (db *DB) PromoteDirectoryProject(ctx context.Context, projectID int64, kind string, repos []ProjectRepo) error {
+	tx, err := db.beginTxWithRetry(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE projects SET kind=? WHERE id=? AND kind=?`, kind, projectID, ProjectKindDirectory)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return err
+	}
+	now := time.Now().UnixMilli()
+	for _, repo := range repos {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO members(project_id, name, path, default_branch, status, created_at, updated_at, origin_host) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`, projectID, repo.Name, repo.Path, repo.DefaultBranch, now, now, repo.OriginHost); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // ProjectRepos lists a Project's members by name, including missing ones.
 func (db *DB) ProjectRepos(ctx context.Context, projectID int64) ([]ProjectRepo, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id, project_id, name, path, default_branch, status, origin_host FROM members WHERE project_id=? ORDER BY name`, projectID)

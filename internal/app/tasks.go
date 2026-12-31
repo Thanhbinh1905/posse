@@ -82,6 +82,10 @@ func (s *Service) spawn(ctx *axi.Context, args []string) error {
 		return cli.Fail("brief_invalid", err.Error())
 	}
 	if project.IsDirectory() {
+		// Say why the folder's repository was not picked up.
+		if _, err := promoteDirectoryProject(ctx.Context, db, project); err != nil {
+			return err
+		}
 		return executionUnavailable(project)
 	}
 	if project.Kind == store.ProjectKindRepo && defaultBranchUnborn(ctx.Context, projectRepoTarget(project)) {

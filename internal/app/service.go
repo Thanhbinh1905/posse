@@ -289,6 +289,15 @@ func (s *Service) openDB() (*store.DB, string, error) {
 // Project maintenance and generated files; Watch does that work.
 
 func (s *Service) projectForCWD(ctx context.Context, db *store.DB) (store.Project, error) {
+	project, err := s.recordedProjectForCWD(ctx, db)
+	if err == nil {
+		// A folder that cannot be read as a repository stays a Directory Project.
+		project, _ = promoteDirectoryProject(ctx, db, project)
+	}
+	return project, err
+}
+
+func (s *Service) recordedProjectForCWD(ctx context.Context, db *store.DB) (store.Project, error) {
 	dir, err := currentDir()
 	if err != nil {
 		return store.Project{}, err
