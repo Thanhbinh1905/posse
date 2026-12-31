@@ -206,11 +206,13 @@ func refuseForeignLeadWorkspace(snapshot herdr.Snapshot, project store.Project, 
 	ownLabel := leadPaneLabel(project.Name)
 	recovery := "Open a new Herdr workspace for this Project, then run `posse up` there"
 	for _, pane := range snapshot.Panes {
-		if pane.Label == "" || pane.Label == ownLabel || !strings.HasPrefix(pane.Label, "posse:") || !strings.HasSuffix(pane.Label, ":lead") || !hasLiveAgent(pane) {
+		if pane.Label == ownLabel || !isLeadLabel(pane.Label) || !hasLiveAgent(pane) {
 			continue
 		}
 		other := strings.TrimSuffix(strings.TrimPrefix(pane.Label, "posse:"), ":lead")
 		if pane.PaneID == callerPaneID {
+			// The agent here may be that Lead, or one opened by hand after it ended.
+			recovery := "Exit this agent, then run `posse up` in this pane. To keep a running " + other + " Lead, run it in a new Herdr workspace instead"
 			return cli.Fail("lead_workspace_conflict", fmt.Sprintf("cannot start Project %s from Project %s's Lead pane in Herdr workspace %s. %s", project.Name, other, pane.WorkspaceID, recovery), recovery)
 		}
 		if pane.WorkspaceID == workspaceID {
@@ -227,6 +229,10 @@ func warnConfig(ctx *axi.Context, cfg config.Config) {
 }
 
 func leadPaneLabel(project string) string { return "posse:" + project + ":lead" }
+
+func isLeadLabel(label string) bool {
+	return strings.HasPrefix(label, "posse:") && strings.HasSuffix(label, ":lead")
+}
 
 // liveLead is the pane whose agent holds the Project's Lead, other than the
 // caller's. Herdr keeps pane labels across a restart and may reuse a pane id,
@@ -385,6 +391,15 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 	// The recorded conversation belongs to the running Lead if there is one.
 	if !running && kind == recorded.Kind {
 		launch = launch.withResume(kind, cfg.Kinds[kind], recorded.Session)
+	}
+	// A foreign label that passed the guard above names an ended Lead. Left in
+	// place, the new agent's setup would count that agent as this Lead.
+	for _, pane := range snapshot.Panes {
+		if pane.PaneID == callerPaneID && isLeadLabel(pane.Label) && pane.Label != leadPaneLabel(project.Name) {
+			if _, err := s.herdrCall(ctx.Context, "pane.rename", map[string]any{"pane_id": pane.PaneID, "label": leadPaneLabel(project.Name)}); err != nil {
+				return herdrError(err)
+			}
+		}
 	}
 	launch.Env[leadSetupEnv] = setup.String()
 	s.pendingLead = &leadExecPlan{Binary: binary, Args: append(launch.Args, launch.Opening...), Env: launch.Env}
