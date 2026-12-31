@@ -401,7 +401,7 @@ func (s *Service) printLeadInstructions(ctx *axi.Context, db *store.DB, home str
 	}
 	help := []any{"Continue the Lead conversation with the User. For code changes, write a Brief and use `posse start`."}
 	if project.IsDirectory() {
-		help = []any{"Continue the Lead conversation with the User. This Directory Project supports exploration and planning only."}
+		help = []any{"Continue the Lead conversation with the User. " + directoryProjectHelp}
 	}
 	result := axi.Object{
 		{Key: "state", Value: "lead"},

@@ -133,7 +133,7 @@ A Project whose root is a plain folder and whose Members are the repositories di
 _Avoid_: Monorepo, stack, multi-repo
 
 **Directory Project**:
-A Project whose root is a folder without Git; its Lead explores and plans with the User, and no Task runs there.
+A Project whose root is a folder without Git; its Lead explores and plans with the User, and no Task runs there. Once the folder is a Git repository or holds some, the next command turns it into a repo Project or Workspace.
 _Avoid_: Plain folder project, non-Git project
 
 **Member**:
