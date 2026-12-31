@@ -392,11 +392,12 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 	if !running && kind == recorded.Kind {
 		launch = launch.withResume(kind, cfg.Kinds[kind], recorded.Session)
 	}
-	// A foreign label that passed the guard above names an ended Lead. Left in
-	// place, the new agent's setup would count that agent as this Lead.
+	// A foreign label that passed the guard above names an ended Lead, and the
+	// new agent's setup would count that agent as it. Only setup may give the
+	// pane a Lead label, and an empty one still matches the recorded pane id.
 	for _, pane := range snapshot.Panes {
 		if pane.PaneID == callerPaneID && isLeadLabel(pane.Label) && pane.Label != leadPaneLabel(project.Name) {
-			if _, err := s.herdrCall(ctx.Context, "pane.rename", map[string]any{"pane_id": pane.PaneID, "label": leadPaneLabel(project.Name)}); err != nil {
+			if _, err := s.herdrCall(ctx.Context, "pane.rename", map[string]any{"pane_id": pane.PaneID, "label": "posse:former-lead"}); err != nil {
 				return herdrError(err)
 			}
 		}
