@@ -134,6 +134,7 @@ func (s *Service) home(ctx *axi.Context, args []string) error {
 			return err
 		}
 		if found {
+			project, _ = promoteDirectoryProject(ctx.Context, db, project)
 			return s.printProjectHome(ctx, db, project, full)
 		}
 	}
