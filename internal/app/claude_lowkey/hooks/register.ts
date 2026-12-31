@@ -88,6 +88,12 @@ export const register: Register = (on) => {
     return enabled && notes.has(text) && !replies.has(text) ? $.ui.resolve(e).Box({ display: "none" }) : next(e);
   });
 
+  // The line the daemon types when no hook claimed the Notices (inbox.go).
+  on("ui.render", { component: "UserMessage" }, async ($, e, next) => {
+    await sync($);
+    return enabled && /^\[posse\] \d+ items: run posse inbox$/.test(key(e.props.text)) ? $.ui.resolve(e).Box({ display: "none" }) : next(e);
+  });
+
   on("ui.render", { component: "Spinner" }, async ($, e, next) => {
     await sync($);
     if (!enabled) return next(e);
