@@ -96,6 +96,20 @@ func (s *Service) reportResumeCommands(ctx context.Context, project store.Projec
 	}
 }
 
+func oldHerdrWarnings(version string) []string {
+	if !newerVersion(version, "v0.9.2") {
+		return nil
+	}
+	return []string{"Herdr server " + version + " cannot keep Posse's resume commands, so a Herdr restart brings back a partial Lead. Update Herdr to 0.9.2 or newer (`herdr update --handoff` keeps running agents)."}
+}
+
+func partialLeadWarnings(home string, project store.Project) []string {
+	if inLeadLaunch(home, project) {
+		return nil
+	}
+	return []string{"This Lead is partial: it was resumed without Posse's launch setup (hooks, skills, launch settings). Tell the User to exit this agent, then run `posse up` in this pane."}
+}
+
 const cleanStopFile = "daemon-stopped"
 
 func recoveryPath(home, project string) string {

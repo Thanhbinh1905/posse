@@ -416,6 +416,14 @@ func (s *Service) printLeadInstructions(ctx *axi.Context, db *store.DB, home str
 		}
 		help = append(help, budget.shortenSteps()...)
 	}
+	warnings := partialLeadWarnings(home, project)
+	if snapshot, err := s.snapshot(ctx.Context); err == nil {
+		warnings = append(warnings, oldHerdrWarnings(snapshot.Version)...)
+	}
+	if len(warnings) > 0 {
+		result = append(result, axi.Field{Key: "warnings", Value: warnings})
+		help = append(help, "Tell the User each warning")
+	}
 	if len(report.unreachable) > 0 {
 		result = append(result, axi.Field{Key: "unreachable", Value: report.unreachable})
 		help = append(help, "Tell the User: \"I'm the Lead. I can't reach the git server of <repo>, so new Tasks there will wait.\" Everything else works")

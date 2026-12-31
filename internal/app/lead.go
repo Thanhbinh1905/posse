@@ -268,6 +268,9 @@ func (s *Service) upCore(ctx *axi.Context, parsed upArgs) error {
 	if err != nil {
 		return herdrError(err)
 	}
+	for _, warning := range oldHerdrWarnings(snapshot.Version) {
+		_, _ = fmt.Fprintln(ctx.ErrOut, "warning:", warning)
+	}
 	inheritedPaneID := callerPaneID
 	callerPaneID = s.callerPane(ctx.Context)
 	for _, pane := range snapshot.Panes {
