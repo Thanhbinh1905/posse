@@ -38,7 +38,7 @@ func (s *Service) context(ctx *axi.Context, args []string) error {
 	}
 	defer db.Close()
 	if project, found := s.reopenedLead(ctx.Context, db, paneID); found {
-		return printLeadContext(ctx, "lead", project.Name)
+		return printLeadContext(ctx, "lead", project.Name, partialLeadWarnings(home, project)...)
 	}
 	if opened {
 		return printLeadContext(ctx, "setting_up", os.Getenv("POSSE_PROJECT"))
@@ -58,18 +58,22 @@ func (s *Service) context(ctx *axi.Context, args []string) error {
 		return nil
 	}
 	if project, err := s.projectByLeadPane(ctx.Context, db, paneID); err == nil && s.recordedLeadIsLive(ctx.Context, paneID) {
-		return printLeadContext(ctx, "lead", project.Name)
+		return printLeadContext(ctx, "lead", project.Name, partialLeadWarnings(home, project)...)
 	}
 	return nil
 }
 
-func printLeadContext(ctx *axi.Context, role, project string) error {
-	_ = ctx.PrintWithoutHelp(axi.Object{
+func printLeadContext(ctx *axi.Context, role, project string, warnings ...string) error {
+	result := axi.Object{
 		{Key: "role", Value: role},
 		{Key: "project", Value: project},
 		{Key: "next", Value: "Run `posse up --instructions` to read the Lead protocol and continue"},
 		{Key: "delegation", Value: strings.TrimSpace(posseproject.Delegation)},
-	})
+	}
+	if len(warnings) > 0 {
+		result = append(result, axi.Field{Key: "warnings", Value: warnings})
+	}
+	_ = ctx.PrintWithoutHelp(result)
 	return nil
 }
 
