@@ -375,7 +375,7 @@ func startPlanFields(cfg config.Config, project store.Project, brief dispatch.Br
 	warnings = append(warnings, briefSkillWarnings(cfg, brief.Type, brief.Title+"\n"+brief.Body)...)
 	if brief.Type == "change" {
 		branches, branchWarnings := startBranchPlan(project, plan)
-		fields = append(fields, axi.Field{Key: "branches", Value: branches})
+		fields = append(fields, axi.Field{Key: "delivery", Value: plan.Delivery}, axi.Field{Key: "branches", Value: branches})
 		warnings = append(warnings, branchWarnings...)
 	} else if brief.Type == "research" && len(plan.Execution.Members) > 0 && len(plan.Dependencies) == 0 {
 		warnings = append(warnings, "Research Task uses local refs; origin was not checked.")

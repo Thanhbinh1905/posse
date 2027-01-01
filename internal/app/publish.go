@@ -16,8 +16,8 @@ type publishDescription struct {
 	summary, verification, proof, risk string
 }
 
-func remoteBranchHead(ctx context.Context, root, ref string) (string, error) {
-	output, err := gitOutput(ctx, root, "ls-remote", "--heads", "origin", ref)
+func remoteBranchHead(ctx context.Context, root, remote, ref string) (string, error) {
+	output, err := gitOutput(ctx, root, "ls-remote", "--heads", remote, ref)
 	if err != nil {
 		return "", err
 	}
@@ -121,11 +121,12 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 			returnErr = err
 		}
 	}()
+	remote := publishRemote(out.Context, project.Root, task.WorktreePath)
 	var pushOptions []string
 	if rewrite {
-		previousRemoteHead, err := remoteBranchHead(out.Context, task.WorktreePath, ref)
+		previousRemoteHead, err := remoteBranchHead(out.Context, task.WorktreePath, remote, ref)
 		if err != nil {
-			return cli.Fail("git_failed", "git ls-remote origin "+ref+": "+err.Error()).WithRetry(true)
+			return cli.Fail("git_failed", "git ls-remote "+remote+" "+ref+": "+err.Error()).WithRetry(true)
 		}
 		if gitAncestor(out.Context, task.WorktreePath, previousRemoteHead, sha) {
 			return cli.Fail("usage", "publishing this head rewrites no published history", "Run `posse publish` without --rewrite")
@@ -139,8 +140,8 @@ func (s *Service) publish(out *axi.Context, args []string) (returnErr error) {
 		}
 		pushOptions = append(pushOptions, "--force-with-lease="+ref+":"+previousRemoteHead)
 	}
-	if err := pushWithCredentialRetry(out.Context, task.WorktreePath, sha+":"+ref, pushOptions...); err != nil {
-		return cli.Fail("git_failed", "git push origin "+sha+":"+ref, pushFailureHelp(out.Context, task.WorktreePath, err)...).WithRetry(true)
+	if err := pushRemoteWithCredentialRetry(out.Context, task.WorktreePath, remote, sha+":"+ref, pushOptions...); err != nil {
+		return cli.Fail("git_failed", "git push "+remote+" "+sha+":"+ref, pushFailureHelp(out.Context, task.WorktreePath, err)...).WithRetry(true)
 	}
 	description := publishDescription{
 		summary:      cmp.Or(strings.TrimSpace(strings.Join(parsed.Positionals, " ")), task.Title),
@@ -202,8 +203,29 @@ func isCredentialPromptFailure(err error) bool {
 	return strings.Contains(message, "could not read Username") || strings.Contains(message, "could not read Password")
 }
 
+// publishRemote uses the Project's origin when an existing mirror still points
+// at the local Project checkout after a remote was added.
+func publishRemote(ctx context.Context, projectRoot, worktree string) string {
+	sandboxOrigin, err := gitOutput(ctx, worktree, "remote", "get-url", "--push", "origin")
+	if err != nil || remoteOriginHost(sandboxOrigin) != "local" {
+		return "origin"
+	}
+	sandboxPath := strings.TrimPrefix(sandboxOrigin, "file://")
+	if resolvedPath(resolveLocalOrigin(worktree, sandboxPath)) != resolvedPath(projectRoot) {
+		return "origin"
+	}
+	if pushURL, err := gitOutput(ctx, projectRoot, "remote", "get-url", "--push", "origin"); err == nil && pushURL != "" {
+		return resolveLocalOrigin(projectRoot, pushURL)
+	}
+	return "origin"
+}
+
 func pushWithCredentialRetry(ctx context.Context, worktree, refspec string, options ...string) error {
-	args := append(append([]string{"push"}, options...), "origin", refspec)
+	return pushRemoteWithCredentialRetry(ctx, worktree, "origin", refspec, options...)
+}
+
+func pushRemoteWithCredentialRetry(ctx context.Context, worktree, remote, refspec string, options ...string) error {
+	args := append(append([]string{"push"}, options...), remote, refspec)
 	var err error
 	for attempt := 0; attempt <= pushCredentialRetries; attempt++ {
 		if _, err = gitOutput(ctx, worktree, args...); err == nil || !isCredentialPromptFailure(err) {
